@@ -125,7 +125,7 @@
 <section id="features">
   <div class="wrap">
     <h2>Everything you need, nothing that slows you down</h2>
-    <p class="sub">Mica runs on the Chromium engine that's already part of Windows, so it's small to download and light while you browse.</p>
+    <p class="sub">Mica runs on open-source Chromium, so sites work like they do in Chrome, and it's tuned to stay light while you browse.</p>
     <div class="grid">
       <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg></div><h3>Light on memory</h3><p>Built for PCs with 2&nbsp;GB of RAM. Tabs you aren't using go to sleep and use no memory until you click them.</p></div>
       <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9.5 4.5a2 2 0 0 1 4 0V6H17a1 1 0 0 1 1 1v3.5h1.5a2 2 0 0 1 0 4H18V18a1 1 0 0 1-1 1h-3.5v-1.5a2 2 0 0 0-4 0V19H6a1 1 0 0 1-1-1v-3.5h1.5a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h3.5z"/></svg></div><h3>Chrome extensions</h3><p>Add extensions straight from the Chrome Web Store with “Add to Mica”, or bring them over from Chrome.</p></div>
@@ -140,11 +140,11 @@
 <section>
   <div class="wrap">
     <div class="row">
-      <div class="txt"><h3>Your look, your way</h3><p>Pick a theme in one click, choose an accent color, or design your own with a wallpaper.</p><ul><li>Clean, Midnight Sky, Graphite, Liquid Glass, Dark Glow, Windows 11, Retro</li><li>A live memory meter right in the toolbar</li></ul></div>
+      <div class="txt"><h3>Your look, your way</h3><p>Pick a theme in one click, choose an accent color, or design your own with a wallpaper.</p><ul><li>Clean, Midnight Sky, Graphite, Liquid Glass, Dark Glow, Daylight, Retro</li><li>A live memory meter right in the toolbar</li></ul></div>
       <img src="img/themes.webp" alt="Mica's theme settings" loading="lazy" width="1426" height="840">
     </div>
     <div class="row flip">
-      <div class="txt"><h3>Passwords that stay yours</h3><p>Mica offers to save a password when you sign in and fills it in when you click a login box — only on the exact site it belongs to.</p><ul><li>Encrypted with your Windows account</li><li>Windows Hello or your Windows password to view or export</li><li>Import from Chrome in a few clicks</li></ul></div>
+      <div class="txt"><h3>Passwords that stay yours</h3><p>Mica offers to save a password when you sign in and fills it in when you click a login box — only on the exact site it belongs to.</p><ul><li>Encrypted and locked to your account on this computer</li><li>Your system password or Touch ID to view or export</li><li>Import from Chrome in a few clicks</li></ul></div>
       <img src="img/passwords.webp" alt="Mica's password manager" loading="lazy" width="1426" height="840">
     </div>
     <div class="row">
@@ -167,18 +167,18 @@
     <h2>How Mica compares</h2>
     <p class="sub">All three run on Chromium. Mica is the one made for older and low-memory PCs.</p>
     <table>
-      <thead><tr><th>Feature</th><th class="mica">Mica</th><th>Chrome</th><th>Edge</th></tr></thead>
+      <thead><tr><th>Feature</th><th class="mica">Mica</th><th>Chrome</th><th>Brave</th></tr></thead>
       <tbody>
-        <tr><td>Free and open source (MIT)</td><td class="mica yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
-        <tr><td>Uses the engine already in Windows</td><td class="mica yes">Yes</td><td class="no">No</td><td class="yes">Yes</td></tr>
+        <tr><td>Free and open source</td><td class="mica yes">Yes</td><td class="no">No</td><td class="yes">Yes</td></tr>
+        <tr><td>Profiles and Guest mode</td><td class="mica yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
         <tr><td>Live memory meter in the toolbar</td><td class="mica yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
         <tr><td>Sleeping tabs</td><td class="mica yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
         <tr><td>Chrome Web Store extensions</td><td class="mica yes">Most</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
         <tr><td>Built-in password manager</td><td class="mica yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-        <tr><td>No sign-in, no ads in the browser</td><td class="mica yes">Yes</td><td>Optional sign-in</td><td>Shows news and offers</td></tr>
+        <tr><td>No sign-in, no ads in the browser</td><td class="mica yes">Yes</td><td>Optional sign-in</td><td>Optional ads (Rewards)</td></tr>
       </tbody>
     </table>
-    <p class="note">Chrome is a trademark of Google LLC. Edge is a trademark of Microsoft Corporation. Mica isn't affiliated with either.</p>
+    <p class="note">Chrome is a trademark of Google LLC. Brave is a trademark of Brave Software, Inc. Mica isn't affiliated with either.</p>
   </div>
 </section>
 
@@ -188,11 +188,11 @@
     <p class="sub">The short answers.</p>
     <details><summary>Windows says “Windows protected your PC”. Is Mica safe?</summary><p>Mica isn't code-signed yet, so Windows SmartScreen doesn't recognize it. Click <b>More info → Run anyway</b>. Mica is open source — you can read every line of it on GitHub. Updates after that install themselves.</p></details>
     <details><summary>Will my Chrome extensions work?</summary><p>Most do: ad blockers, dark mode, password managers and tools for sites. A few that rely on Chrome-only features may not work fully.</p></details>
-    <details><summary>Can I bring my bookmarks and passwords from Chrome?</summary><p>Yes. Mica imports bookmarks, history and extensions from Chrome, Edge, Brave, Vivaldi and Opera. For passwords, export them in Chrome (chrome://password-manager/settings) and use Import on Mica's Passwords page.</p></details>
+    <details><summary>Can I bring my bookmarks and passwords from Chrome?</summary><p>Yes. Mica imports bookmarks, history and extensions from Chrome, Brave, Vivaldi, Opera and Chromium. For passwords, export them in Chrome (chrome://password-manager/settings) and use Import on Mica's Passwords page.</p></details>
     <details><summary>Does it work on Mac and Linux?</summary><p>Yes. The Mac version runs on Apple silicon and Intel Macs (macOS 12 or newer). For Linux there's an AppImage that runs on most distros, and a .deb for Ubuntu, Debian and Mint. Same look, same extensions, same password manager (protected by your Keychain or keyring).</p></details>
     <details><summary>My Mac says Mica “can't be opened”.</summary><p>Mica isn't notarized by Apple yet. Drag Mica to Applications, then right-click it and choose <b>Open</b>, and <b>Open</b> again. You only need to do this once.</p></details>
-    <details><summary>Does it work on 32-bit Windows?</summary><p>Yes — get the 32-bit version from the download options.</p></details>
-    <details><summary>What does Mica need?</summary><p>Windows 10 or 11 (Mica uses the WebView2 engine that comes with Windows, so it's about 5&nbsp;MB), macOS 12 or newer, or a 64-bit Linux desktop. No account required.</p></details>
+    <details><summary>Can more than one person use Mica?</summary><p>Yes. Click your picture next to the menu to add a profile. Each profile has its own bookmarks, history, passwords, extensions, theme and sign-ins, and Guest mode is there for a quick borrow.</p></details>
+    <details><summary>What does Mica need?</summary><p>64-bit Windows 10 or 11, macOS 12 or newer, or a 64-bit Linux desktop. No account required.</p></details>
   </div>
 </section>
 
@@ -230,7 +230,7 @@ fetch('https://api.github.com/repos/iscooliscool/mica/releases/latest')
     if (!rel || !rel.assets) return;
     const find = re => rel.assets.find(a => re.test(a.name));
     const pick = {
-      win: find(/Setup\.exe$/i), win32: find(/Setup-32bit\.exe$/i),
+      win: find(/Setup\.exe$/i),
       mac: find(/mac-arm64\.dmg$/i), macIntel: find(/mac-x64\.dmg$/i),
       linux: find(/\.AppImage$/i), deb: find(/\.deb$/i),
     };
@@ -247,8 +247,7 @@ fetch('https://api.github.com/repos/iscooliscool/mica/releases/latest')
       $('dl-meta').textContent = 'AppImage · ' + mb(main) + ' · Free';
       $('dl-extra').innerHTML = link(pick.deb, '.deb for Ubuntu/Debian');
     } else {
-      $('dl-meta').textContent = 'Windows 10 and 11 · ' + (main.size / 1048576).toFixed(1) + ' MB · Free';
-      $('dl-extra').innerHTML = link(pick.win32, '32-bit version');
+      $('dl-meta').textContent = 'Windows 10 and 11 · ' + mb(main) + ' · Free';
     }
     for (const a of document.querySelectorAll('#dl-others a')) {
       const f = pick[a.dataset.os];
