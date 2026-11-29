@@ -124,7 +124,7 @@ function render() {
   $('#content').innerHTML =
   // ---------------- appearance
   '<section id="appearance"><h2>Appearance</h2><p class="lead">Make Mica look exactly how you like.</p>' +
-  '<div class="card"><div class="row col" data-find="theme look style glass dark light retro daylight midnight glow"><div class="t" style="margin-bottom:12px">Theme</div><div class="themes">' +
+  '<div class="card"><div class="row col" data-find="theme look style glass dark light retro daylight midnight glow hot pink"><div class="t" style="margin-bottom:12px">Theme</div><div class="themes">' +
   Object.keys(T).map(k => '<button class="tcard' + (s.theme === k ? ' on' : '') + '" data-theme="' + k + '"><div class="tprev" data-prev="' + k + '"><div class="art"></div><div class="bar"><span class="tt on"></span><span class="tt"></span></div><div class="om"></div><div class="pg"></div></div><div class="nm">' + T[k].name + '</div></button>').join('') +
   '<button class="tcard' + (s.theme === 'custom' ? ' on' : '') + '" data-theme="custom"><div class="tprev" data-prev="custom"><div class="art"></div><div class="bar"><span class="tt on"></span><span class="tt"></span></div><div class="om"></div><div class="pg"></div></div><div class="nm">Custom</div></button>' +
   '</div></div>' +
@@ -262,10 +262,10 @@ function wire() {
     render();
   }));
   $$('[data-accent]').forEach(b => b.addEventListener('click', () => { Mica.set('accent', b.dataset.accent); render(); }));
-  $('#accentPick').addEventListener('change', e => { Mica.set('accent', e.target.value); render(); });
-  $$('[data-ck]').forEach(inp => inp.addEventListener('change', () => {
+  $('#accentPick').addEventListener('input', e => liveSet({ accent: e.target.value }));
+  $('#accentPick').addEventListener('change', e => { liveDone(); Mica.set('accent', e.target.value); render(); });
+  const customFrom = inp => {
     const k = inp.dataset.ck;
-    const base = MicaThemes.resolve(Mica.settings);
     let next = Object.assign({ base: 'clean' }, Mica.settings.custom || {});
     if (k === 'base') next = { base: inp.value };
     else next[k] = inp.type === 'range' ? +inp.value : inp.value;
@@ -273,10 +273,30 @@ function wire() {
     if (k === 'bg') { next.art = 'none'; next.surface = inp.value; next.page = inp.value; }
     if (k === 'blur') next.glass = +inp.value > 0;
     if (k === 'bg' || k === 'base') next.dark = MicaThemes.hexToRgb(next.bg || MicaThemes.THEMES[next.base].bg).reduce((a, b) => a + b, 0) < 384;
-    Mica.set('custom', next);
-    Mica.set('theme', 'custom');
-    render();
-  }));
+    if (k === 'text') next.textSet = true;
+    // a new background keeps the text readable (light text on dark, dark on light), unless you picked a text color
+    if (k === 'bg' && !next.textSet) {
+      next.text = next.dark ? '#f3f1fa' : '#1b1e2b'; next.dim = next.dark ? '#f3f1fab0' : '#1b1e2bb0';
+      const bar = MicaThemes.hexToRgb(next.surface2 || MicaThemes.THEMES[next.base].surface2 || '#ffffff');
+      const barDark = bar.reduce((a, b) => a + b, 0) < 384;
+      if (barDark !== next.dark) next.surface2 = next.dark ? '#ffffff1f' : '#ffffffd9';
+      next.border = next.dark ? 'rgba(255,255,255,.1)' : 'rgba(0,0,0,.09)'; next.hover = next.dark ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.05)';
+    }
+    return next;
+  };
+  $$('[data-ck]').forEach(inp => {
+    // colors and sliders change everything right away, while you drag
+    if (inp.type === 'color' || inp.type === 'range') inp.addEventListener('input', () => {
+      liveSet({ custom: customFrom(inp), theme: 'custom' });
+      if (inp.type === 'range') { const l = inp.closest('label'); if (l && l.firstChild && l.firstChild.nodeType === 3) l.firstChild.textContent = l.firstChild.textContent.replace(/\d+px/, inp.value + 'px'); }
+    });
+    inp.addEventListener('change', () => {
+      liveDone();
+      Mica.set('custom', customFrom(inp));
+      Mica.set('theme', 'custom');
+      render();
+    });
+  });
   $$('[data-sc]').forEach(inp => inp.addEventListener('change', () => {
     const list = (Mica.settings.shortcuts || []).map(x => Object.assign({}, x));
     let v = inp.value.trim();
@@ -350,7 +370,30 @@ Mica.on('init', () => {
   if (location.hash) setTimeout(() => { const el = document.getElementById(location.hash.slice(1)); if (el) el.scrollIntoView(); spy(); }, 50);
   spy();
 });
-Mica.on('settings', () => { const y = scrollY; render(); scrollTo(0, y); });
+Mica.on('settings', () => {
+  // while dragging, an older echo from the browser must not undo the newest color
+  if (liveEditing) { Object.assign(Mica.settings, liveLatest); Mica.applyTheme(); return; }
+  const y = scrollY; render(); scrollTo(0, y);
+});
+
+// Live theme editing: the page and the whole browser recolor while a picker or slider moves.
+// The page isn't redrawn until you let go (redrawing would close the color picker).
+let liveEditing = false, livePending = null, liveTimer = null, liveLatest = {};
+function liveSet(values) {
+  liveEditing = true;
+  Object.assign(liveLatest, values);
+  Object.assign(Mica.settings, values);
+  Mica.applyTheme();
+  livePending = Object.assign(livePending || {}, values);
+  if (!liveTimer) liveTimer = setTimeout(liveFlush, 50);
+}
+function liveFlush() {
+  liveTimer = null;
+  if (!livePending) return;
+  Mica.send({ cmd: 'setSettings', values: livePending });
+  livePending = null;
+}
+function liveDone() { clearTimeout(liveTimer); liveFlush(); liveEditing = false; liveLatest = {}; }
 Mica.on('memory', m => {
   mem = m;
   const a = $('#memNow'), b = $('#tabsNow');

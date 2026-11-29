@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.5.1",
+    "title": "Hot Pink",
+    "intro": "Here's what changed in this update.",
+    "items": [
+      { "icon": "palette", "title": "New theme: Hot Pink", "text": "A bold, bright pink look. Pick it from the ⋮ menu or Settings → Appearance." },
+      { "icon": "sparkle", "title": "Live color picking", "text": "When you make your own theme, Mica recolors as you drag in the color picker, so you see every color before you let go." }
+    ]
+  },
+  {
     "version": "1.5.0",
     "title": "Profiles are here",
     "intro": "Here's what changed in this update.",

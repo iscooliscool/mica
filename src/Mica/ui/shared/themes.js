@@ -42,6 +42,13 @@
       radius: 8, inset: 0, blur: 0, art: 'linear-gradient(180deg, #e9eef6, #efeff2 120px)',
       font: '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif',
     },
+    hotPink: {
+      name: 'Hot Pink', dark: false, accent: '#d4006e',
+      bg: '#ff3fa4', surface: '#ff6cbb', surface2: '#ffd6ec', text: '#3a0024', dim: '#8c1f5e',
+      border: 'rgba(110,0,60,.16)', hover: 'rgba(110,0,60,.09)', page: '#fff1f8',
+      radius: 12, inset: 8, blur: 0,
+      art: 'radial-gradient(900px 520px at 0% -20%, rgba(255,170,220,.85), transparent 60%), radial-gradient(820px 520px at 100% 120%, rgba(255,20,140,.9), transparent 62%), linear-gradient(135deg, #ff4fae, #ff1f8f)',
+    },
     retro: {
       name: 'Retro', dark: true, accent: '#ff4fd8',
       bg: '#1c1140', surface: '#271857', surface2: '#36237a', text: '#fff6ff', dim: '#cbb8ff',

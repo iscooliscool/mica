@@ -795,7 +795,7 @@ class MicaWindow {
     if (Downloads.command(cmd, m, reply, this)) return;
     switch (cmd) {
       case 'setSetting': this.setSetting(m.key, m.value); break;
-      case 'setSettings': if (m.values) for (const k of Object.keys(m.values)) this.setSetting(k, m.values[k], false); this.sendSettings(); break;
+      case 'setSettings': if (m.values) for (const k of Object.keys(m.values)) this.setSetting(k, m.values[k], false); for (const w of this.peers()) w.sendSettings(); break;
       case 'openUrl': { const url = this.resolve(m.url); if (url) this.newTab(url, !m.background); break; }
       case 'addBookmark': if (!this.store.isBookmarked(m.url)) this.store.toggleBookmark(m.url, m.title); this.sendBookmarks(); this.sendState(); break;
       case 'removeBookmark': this.store.bookmarks = this.store.bookmarks.filter(b => b.url !== m.url); this.store.mark('bookmarks'); this.sendBookmarks(); this.sendState(); break;
