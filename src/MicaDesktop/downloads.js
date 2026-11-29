@@ -4,24 +4,22 @@ const fs = require('fs');
 const path = require('path');
 const { read, write } = require('./store');
 
-let store;
 const items = [];
 let nextId = 1;
 const hooked = new WeakSet();
 const M = { onChange: null };
 
-function init(s) {
-  store = s;
+function init() {
   const saved = read('downloads.json', []);
   if (Array.isArray(saved)) for (const o of saved) {
-    items.push({ id: nextId++, name: o.name, path: o.path, url: o.url, state: o.state || 'done', reason: o.reason, total: o.total || 0, received: o.received || 0, started: o.t || 0, finished: o.done || 0, speed: 0 });
+    items.push({ id: nextId++, profile: o.profile || 'default', name: o.name, path: o.path, url: o.url, state: o.state || 'done', reason: o.reason, total: o.total || 0, received: o.received || 0, started: o.t || 0, finished: o.done || 0, speed: 0 });
   }
 }
 
 function save() {
   try {
     write('downloads.json', items.filter(d => !d.private && d.state !== 'progress' && d.state !== 'paused').slice(0, 300)
-      .map(d => ({ name: d.name, path: d.path, url: d.url, state: d.state, reason: d.reason, total: d.total, received: d.received, t: d.started, done: d.finished })));
+      .map(d => ({ profile: d.profile, name: d.name, path: d.path, url: d.url, state: d.state, reason: d.reason, total: d.total, received: d.received, t: d.started, done: d.finished })));
   } catch { }
 }
 
@@ -47,7 +45,7 @@ function hook(ses) {
     const target = unique(path.join(folder(), item.getFilename()));
     item.setSavePath(target);
     const d = {
-      id: nextId++, item, window: w, private: !!(w && w.incognito), path: target, name: path.basename(target), url: item.getURL(),
+      id: nextId++, item, window: w, profile: w ? w.profile.id : 'default', private: !!(w && w.incognito), path: target, name: path.basename(target), url: item.getURL(),
       state: 'progress', reason: null, total: item.getTotalBytes(), received: 0, started: Date.now(), finished: 0, speed: 0, lastBytes: 0, lastTick: Date.now(),
     };
     items.unshift(d);
@@ -90,12 +88,15 @@ function json(d) {
   };
 }
 
+// a profile only sees its own downloads (private windows also see their own)
+function mineOf(w) { return items.filter(x => (!x.private || (w && w.incognito)) && (!w || x.profile === w.profile.id)); }
+
 function get(id) { return items.find(d => d.id === id); }
 
 function command(cmd, m, reply, w) {
   const d = get(m.id | 0);
   switch (cmd) {
-    case 'dlList': reply({ type: 'downloads', list: items.filter(x => !x.private || (w && w.incognito)).slice(0, 500).map(json) }); return true;
+    case 'dlList': reply({ type: 'downloads', list: mineOf(w).slice(0, 500).map(json) }); return true;
     case 'dlPause': if (d && d.item) { d.item.pause(); d.state = 'paused'; d.speed = 0; changed(d); } return true;
     case 'dlResume': if (d && d.item && d.item.canResume()) { d.item.resume(); d.state = 'progress'; changed(d); } return true;
     case 'dlCancel': if (d && d.item) d.item.cancel(); return true;
@@ -112,5 +113,5 @@ function command(cmd, m, reply, w) {
 
 function all() { return items; }
 
-M.init = init; M.hook = hook; M.json = json; M.command = command; M.all = all; M.folder = folder;
+M.mineOf = mineOf; M.init = init; M.hook = hook; M.json = json; M.command = command; M.all = all; M.folder = folder;
 module.exports = M;

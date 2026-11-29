@@ -13,7 +13,7 @@ const S = {
 };
 const setting = (k, v) => { S.settings[k] = v; host({ cmd: 'setSetting', key: k, value: v }); onSettings(S.settings); };
 const activeTab = () => S.tabs.find(t => t.id === S.activeId);
-const ENGINES = { google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing', brave: 'Brave Search' };
+const ENGINES = { google: 'Google', duckduckgo: 'DuckDuckGo', brave: 'Brave Search' };
 
 hydrateIcons();
 
@@ -54,6 +54,8 @@ if (hasHost) chrome.webview.addEventListener('message', e => {
     case 'closeFind': closeFind(true); break;
     case 'findCount': onFindCount(m); break;
     case 'permission': onPermission(m); break;
+    case 'profiles': onProfiles(m); break;
+    case 'openProfileMenu': openProfileMenu(); break;
     case 'updateProgress': $('#update-pill span').textContent = 'Downloading ' + m.pct + '%'; break;
   }
 });
@@ -1460,7 +1462,7 @@ const Tour = (() => {
     } else if (page === 'import') {
       c = card('<h2>Import from another browser?</h2><p class="lead">Bring your bookmarks, history and extensions over to Mica, or skip this and start fresh.</p>' +
         '<div id="imp-list" class="choice-grid" style="grid-template-columns:1fr"><div class="desc" style="color:var(--dim)">Looking for other browsers…</div></div>' +
-        '<div class="note" style="margin-top:12px">' + icon('shield') + '<div>Passwords and cookies can\'t be copied. Chrome and Edge lock them so no other app can read them (that\'s what keeps you safe from password-stealing malware). You\'ll just sign in to your sites once.</div></div>' +
+        '<div class="note" style="margin-top:12px">' + icon('shield') + '<div>Passwords and cookies can\'t be copied. Other browsers lock them so no other app can read them (that\'s what keeps you safe from password-stealing malware). You\'ll just sign in to your sites once.</div></div>' +
         foot(importedAny ? 'Continue' : 'No thanks, start fresh'));
       host({ cmd: 'importSources' });
       if (sources) showSources(c);
@@ -1468,7 +1470,7 @@ const Tour = (() => {
       const auto = !!s.autoUpdate;
       c = card('<div class="hero"><h1 style="margin-top:0">You\'re all set</h1><p class="lead">Two last things, then a quick 20-second look at where everything is.</p></div>' +
         '<div class="choice-grid" style="grid-template-columns:1fr 1fr;margin-bottom:6px">' +
-        '<button class="choice row" data-default="1"><span class="icon-bubble">' + icon('globe') + '</span><span class="grow"><div class="name">Make Mica your default</div><div class="desc">Opens Windows Settings</div></span></button>' +
+        '<button class="choice row" data-default="1"><span class="icon-bubble">' + icon('globe') + '</span><span class="grow"><div class="name">Make Mica your default</div><div class="desc">Opens your system settings</div></span></button>' +
         '<button class="choice row' + (auto ? ' on' : '') + '" data-auto="1"><span class="icon-bubble">' + icon('update') + '</span><span class="grow"><div class="name">Update automatically</div><div class="desc">' + (auto ? 'On: installs when you close Mica' : 'Off: Mica asks first') + '</div></span></button></div>' +
         '<div class="foot">' + dots() + '<span class="spacer"></span><button class="btn ghost" data-nav="skip">Start browsing</button><button class="btn primary" data-nav="spots">' + icon('compass') + 'Show me around</button></div>');
       $('[data-default]', c).addEventListener('click', () => host({ cmd: 'setDefault' }));
@@ -1599,7 +1601,7 @@ onSettings({});
 host({ cmd: 'ready' });
 
 // =====================================================================
-//  Print — Mica's own dialog (replaces Edge's print preview)
+//  Print — Mica's own dialog
 // =====================================================================
 const Print = { seq: 0, pages: [], timer: 0, el: null, opts: null };
 function openPrintDialog(m) {
@@ -1629,7 +1631,7 @@ function openPrintDialog(m) {
         '<label class="check"><input type="checkbox" id="p-bg"> Background colors and images</label>' +
         '<label class="check printer-only"><input type="checkbox" id="p-duplex"> Print on both sides</label>' +
       '</details>' +
-      '<div class="foot"><button class="link" data-a="system" title="Use the Windows print dialog instead">Windows dialog</button><span class="spacer"></span><button class="btn ghost" data-a="cancel">Cancel</button><button class="btn primary" data-a="print" id="p-go">Print</button></div>' +
+      '<div class="foot"><button class="link" data-a="system" title="Use the system print dialog instead">System dialog</button><span class="spacer"></span><button class="btn ghost" data-a="cancel">Cancel</button><button class="btn primary" data-a="print" id="p-go">Print</button></div>' +
     '</div>';
   $('#layer').appendChild(el);
   $('#p-paper', el).value = o.paper; $('#p-margins', el).value = o.margins; $('#p-scale', el).value = o.scale;
@@ -1712,7 +1714,7 @@ function openPwSave(m) {
     '<p class="pw-site">' + esc(m.site) + '</p>' +
     '<label>Username</label><input class="field" id="pw-user" spellcheck="false">' +
     '<label>Password</label><input class="field" type="password" value="........" disabled>' +
-    '<p class="pw-note">' + icon('lock') + 'Encrypted on this PC with your Windows account.</p>' +
+    '<p class="pw-note">' + icon('lock') + 'Encrypted on this computer and locked to your account.</p>' +
     '<div class="row-btns">' + (m.update ? '' : '<button class="btn ghost" data-a="never">Never</button>') + '<span class="spacer"></span><button class="btn" data-a="no">Not now</button><button class="btn primary" data-a="save">' + (m.update ? 'Update' : 'Save') + '</button></div>';
   $('#pw-user', el).value = m.user || '';
   const answer = a => { host({ cmd: 'pwSaveAnswer', token: m.token, answer: a, user: $('#pw-user', el).value }); closeOverlay(); };
@@ -1766,4 +1768,93 @@ async function openWhatsNew(version) {
   setTimeout(() => $('[data-a=ok]', el).focus(), 30);
   // count it as seen once it has really been on screen (the UI can reload right after an update)
   setTimeout(() => { if (el.isConnected) host({ cmd: 'whatsNewSeen' }); }, 1500);
+}
+
+// =====================================================================
+//  Profiles: the avatar button, its menu, and add / customize
+// =====================================================================
+const GUEST_P = { name: 'Guest', color: '#64748b', avatar: 'guest' };
+function onProfiles(m) {
+  S.profiles = m;
+  const b = $('#btn-profile');
+  if (!b) return;
+  const cur = m.guest ? GUEST_P : (m.current || GUEST_P);
+  const many = m.list.length > 1 || m.guest;
+  b.innerHTML = MicaProfiles.avatar(cur, 24) + (many ? '<span class="pname">' + esc(cur.name) + '</span>' : '');
+  b.classList.toggle('named', many);
+  b.style.setProperty('--pc', cur.color || '#64748b');
+  b.title = cur.name + ' (Ctrl+Shift+M)';
+  if (overlayKind === 'profileMenu') closeOverlay();
+}
+$('#btn-profile').addEventListener('click', () => openProfileMenu());
+
+function openProfileMenu() {
+  const P = S.profiles;
+  if (!P) return;
+  if (overlayKind === 'profileMenu') { closeOverlay(); return; }
+  openOverlay('profileMenu');
+  const cur = P.guest ? GUEST_P : (P.current || GUEST_P);
+  const others = P.list.filter(p => P.guest || p.id !== cur.id);
+  const sub = P.guest ? "You're browsing as a guest. Nothing is saved." : S.incognito ? 'Private window: nothing is saved' : 'Your own bookmarks, history, passwords and extensions';
+  const head = '<div class="pm-head" style="--pc:' + esc(cur.color) + '"><div class="pm-banner"></div>' + MicaProfiles.avatar(cur, 64, 'pm-av') +
+    '<div class="pm-name">' + esc(cur.name) + '</div><div class="pm-sub">' + sub + '</div>' +
+    (P.guest ? '' : '<button class="btn pm-edit" data-act="customize">' + icon('pencil') + 'Customize profile</button>') + '</div>';
+  const items = [head];
+  if (!P.guest) items.push(mi('passwords', 'key', 'Passwords'), mi('incognito', 'incognito', 'New private window', 'Ctrl+Shift+N'));
+  else items.push(mi('closeGuest', 'x', 'Close Guest window'));
+  items.push(sep);
+  if (others.length) items.push('<div class="mhead">' + (P.guest ? 'Profiles' : 'Other profiles') + '</div>');
+  for (const p of others) items.push('<div class="mi pm-other" data-act="switch" data-id="' + esc(p.id) + '">' + MicaProfiles.avatar(p, 22) + '<span class="pm-oname">' + esc(p.name) + '</span>' + (p.open ? '<span class="kbd">Open</span>' : '') + '</div>');
+  items.push(mi('add', 'plus', 'Add profile'));
+  if (!P.guest) items.push(mi('guest', 'user', 'Open Guest window'));
+  items.push(mi('manage', 'settings', 'Manage profiles'));
+  const el = menuEl(items, 'profile-menu');
+  el.addEventListener('click', e => {
+    const a = e.target.closest('[data-act]');
+    if (!a) return;
+    const act = a.dataset.act;
+    closeOverlay();
+    switch (act) {
+      case 'customize': setTimeout(() => openProfileEditor(false), 30); break;
+      case 'passwords': host({ cmd: 'open', page: 'passwords' }); break;
+      case 'incognito': host({ cmd: 'incognito' }); break;
+      case 'closeGuest': host({ cmd: 'close' }); break;
+      case 'switch': host({ cmd: 'profileSwitch', id: a.dataset.id }); break;
+      case 'add': setTimeout(() => openProfileEditor(true), 30); break;
+      case 'guest': host({ cmd: 'profileGuest' }); break;
+      case 'manage': host({ cmd: 'profileManage' }); break;
+    }
+  });
+  placeMenu(el, $('#btn-profile'));
+}
+
+function openProfileEditor(isNew) {
+  const P = S.profiles;
+  if (!P) return;
+  openOverlay('dialog', { scrim: true });
+  const cur = P.current || {};
+  const used = new Set(P.list.map(p => p.color));
+  const f = MicaProfiles.form({
+    name: isNew ? '' : cur.name, color: isNew ? (P.colors.find(c => !used.has(c)) || P.colors[1]) : cur.color, avatar: isNew ? 'letter' : cur.avatar,
+    colors: P.colors, avatars: P.avatars, canShortcut: P.canShortcut, shortcutDefault: false,
+  });
+  const el = document.createElement('div');
+  el.className = 'card small panel pf-card';
+  el.innerHTML = '<h2>' + (isNew ? 'Add a profile' : 'Customize profile') + '</h2><p class="lead">' + (isNew
+    ? 'A profile is a separate Mica with its own bookmarks, history, passwords, extensions and sign-ins. Great for work and personal, or for sharing a computer.'
+    : "Pick a name, color and picture so you can tell your profiles apart. The color also becomes this profile's accent color.") + '</p>';
+  el.appendChild(f.el);
+  const foot = document.createElement('div');
+  foot.className = 'foot';
+  foot.innerHTML = '<span class="spacer"></span><button class="btn" data-a="cancel">Cancel</button><button class="btn primary" data-a="ok">' + (isNew ? icon('plus') + 'Add' : 'Done') + '</button>';
+  el.appendChild(foot);
+  const done = () => {
+    const v = f.value();
+    closeOverlay();
+    host(Object.assign(isNew ? { cmd: 'profileAdd' } : { cmd: 'profileEdit', id: cur.id }, v));
+  };
+  foot.addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'ok') done(); else closeOverlay(); });
+  f.el.querySelector('.pf-name').addEventListener('keydown', e => { if (e.key === 'Enter') done(); });
+  $('#layer').appendChild(el);
+  setTimeout(f.focus, 60);
 }

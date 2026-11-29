@@ -1,6 +1,6 @@
-// Brings bookmarks, history and extensions over from Chrome, Edge, Brave, Vivaldi, Opera and Chromium
-// (every profile), on macOS and Linux. Like the Windows version, passwords and cookies are not read:
-// they're locked to the other browser (macOS Keychain / Linux keyring).
+// Brings bookmarks, history and extensions over from Chrome, Brave, Vivaldi, Opera and Chromium
+// (every profile). Passwords and cookies are not read: they're locked to the other browser
+// (and passwords can be brought over with the other browser's CSV export instead).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -8,19 +8,26 @@ const Extensions = require('./extensions');
 
 const H = os.homedir();
 const MAC = process.platform === 'darwin';
+const WIN = process.platform === 'win32';
+const LA = process.env.LOCALAPPDATA || path.join(H, 'AppData', 'Local');
+const RA = process.env.APPDATA || path.join(H, 'AppData', 'Roaming');
 const AS = path.join(H, 'Library', 'Application Support');
 const CFG = process.env.XDG_CONFIG_HOME || path.join(H, '.config');
 
-const BROWSERS = MAC ? [
+const BROWSERS = WIN ? [
+  ['chrome', 'Chrome', path.join(LA, 'Google', 'Chrome', 'User Data')],
+  ['brave', 'Brave', path.join(LA, 'BraveSoftware', 'Brave-Browser', 'User Data')],
+  ['vivaldi', 'Vivaldi', path.join(LA, 'Vivaldi', 'User Data')],
+  ['chromium', 'Chromium', path.join(LA, 'Chromium', 'User Data')],
+  ['opera', 'Opera', path.join(RA, 'Opera Software', 'Opera Stable')],
+] : MAC ? [
   ['chrome', 'Chrome', path.join(AS, 'Google', 'Chrome')],
-  ['edge', 'Edge', path.join(AS, 'Microsoft Edge')],
   ['brave', 'Brave', path.join(AS, 'BraveSoftware', 'Brave-Browser')],
   ['vivaldi', 'Vivaldi', path.join(AS, 'Vivaldi')],
   ['chromium', 'Chromium', path.join(AS, 'Chromium')],
   ['opera', 'Opera', path.join(AS, 'com.operasoftware.Opera')],
 ] : [
   ['chrome', 'Chrome', path.join(CFG, 'google-chrome')],
-  ['edge', 'Edge', path.join(CFG, 'microsoft-edge')],
   ['brave', 'Brave', path.join(CFG, 'BraveSoftware', 'Brave-Browser')],
   ['vivaldi', 'Vivaldi', path.join(CFG, 'vivaldi')],
   ['chromium', 'Chromium', path.join(CFG, 'chromium')],

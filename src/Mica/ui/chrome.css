@@ -21,7 +21,7 @@ input { font: inherit; color: inherit; }
 .i { width: 18px; height: 18px; flex: none; display: block; }
 #art { position: fixed; inset: 0; background: var(--art); pointer-events: none; }
 
-/* ---------- top resize edges (Windows handles the other edges) ---------- */
+/* ---------- top resize edges (the system handles the other edges) ---------- */
 .rz { position: fixed; top: 0; z-index: 40; height: 5px; }
 #resize-top { left: 10px; right: 10px; cursor: n-resize; }
 #resize-tl { left: 0; width: 10px; cursor: nw-resize; }
@@ -498,7 +498,7 @@ body.tour-look .card { left: auto; right: 24px; top: 50%; transform: translateY(
 .menu .mi span:not(.kbd) { overflow: hidden; text-overflow: ellipsis; }
 .menu .mi .kbd .i { width: 14px; height: 14px; opacity: .6; }
 
-/* ---------------- downloads button + bubble (Mica's own, not Edge's) ---------------- */
+/* ---------------- downloads button + bubble (Mica's own) ---------------- */
 .dl-btn { display: none; position: relative; overflow: visible; }
 .dl-btn.show { display: grid; }
 .dl-btn.enter { animation: dlEnter .55s var(--ease) both; }
@@ -660,3 +660,20 @@ body.flat #extpanel { border-left: 1px solid var(--border); background: var(--su
 .whatsnew .wn-ic .i { width: 18px; height: 18px; }
 .whatsnew .wn-item b { font-size: 14px; }
 .whatsnew .wn-item p { margin: 2px 0 0; color: var(--dim); font-size: 13px; line-height: 1.45; }
+
+/* ---------- profiles ---------- */
+.profile-btn { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 4px; margin: 0 2px; border: 0; border-radius: 999px; background: none; color: var(--text); cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; transition: background .15s; }
+.profile-btn:hover { background: var(--hover); }
+.profile-btn.named { padding: 0 11px 0 4px; background: color-mix(in srgb, var(--pc, var(--text)) 16%, transparent); }
+.profile-btn.named:hover { background: color-mix(in srgb, var(--pc, var(--text)) 24%, transparent); }
+.profile-btn .pname { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { .profile-btn .pname { display: none; } .profile-btn.named { padding: 0 4px; } }
+.menu.profile-menu { width: 300px; padding-top: 0; overflow-x: hidden; }
+.pm-head { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 -6px 6px; padding: 0 16px 14px; }
+.pm-banner { position: absolute; inset: 0 0 auto 0; height: 58px; background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 55%, #fff)); opacity: .92; }
+.pm-head .pm-av { position: relative; margin-top: 24px; box-shadow: 0 0 0 4px var(--surface, #fff), 0 8px 22px rgba(0,0,0,.18); }
+.pm-name { margin-top: 10px; font-size: 16px; font-weight: 700; }
+.pm-sub { margin-top: 2px; font-size: 12px; color: var(--dim); white-space: normal; }
+.pm-edit { margin-top: 12px; height: 32px; font-size: 12.5px; }
+.pm-oname { overflow: hidden; text-overflow: ellipsis; }
+.pf-card { width: 480px; }

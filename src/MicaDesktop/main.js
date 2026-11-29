@@ -8,6 +8,9 @@ const { pathToFileURL } = require('url');
 
 app.setName('Mica');
 if (process.env.MICA_DATA) app.setPath('userData', path.join(process.env.MICA_DATA, 'engine'));
+// Windows: Chromium's own files go in %LOCALAPPDATA%\Mica\engine, next to Mica's data
+else if (process.platform === 'win32' && process.env.LOCALAPPDATA) app.setPath('userData', path.join(process.env.LOCALAPPDATA, 'Mica', 'engine'));
+if (process.platform === 'win32') app.setAppUserModelId('io.github.iscooliscool.mica');
 
 // One copy of Mica at a time; opening it again (or a link) goes to the running one.
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
@@ -19,7 +22,8 @@ protocol.registerSchemesAsPrivileged([{
 
 // Potato mode: Chromium's own low-memory mode + fewer page processes (as on Windows).
 const { Store, WallDir } = require('./store');
-const store = new Store();
+const Profiles = require('./profiles');
+const store = new Store();   // the first profile's settings (potato mode is read before any window opens)
 if (store.bool('potato')) {
   app.commandLine.appendSwitch('enable-low-end-device-mode');
   app.commandLine.appendSwitch('renderer-process-limit', '2');
@@ -32,7 +36,7 @@ const VERSION = app.getVersion();
 
 // mica://settings → pages/settings.html, mica://ui/chrome.html → the browser UI, mica://wall/x → a wallpaper.
 // Relative links inside a page (../shared/page.js) resolve to mica://<page>/shared/page.js → ui/shared/page.js.
-const PAGES = { newtab: 'newtab', settings: 'settings', history: 'library', bookmarks: 'library', downloads: 'downloads', extensions: 'extensions', passwords: 'passwords' };
+const PAGES = { profiles: 'profiles', newtab: 'newtab', settings: 'settings', history: 'library', bookmarks: 'library', downloads: 'downloads', extensions: 'extensions', passwords: 'passwords' };
 async function serveMica(req) {
   const u = new URL(req.url);
   const host = u.hostname;
@@ -79,20 +83,37 @@ function urlsFromArgs(argv) {
     .map(a => /^[a-z]+:\/\//i.test(a) ? a : pathToFileURL(path.resolve(a)).toString());
 }
 
+// --profile=<id> (from a profile's desktop shortcut) opens that profile
+function profileArg(argv) { const a = argv.find(x => x.startsWith('--profile=')); return a ? a.slice(10) : null; }
+
 app.on('second-instance', (_e, argv) => {
   const urls = urlsFromArgs(argv);
+  const id = profileArg(argv);
+  if (id && Profiles.exists(id)) { windows.openProfile(id, urls); return; }
   const w = windows.last();
-  if (w) w.openFromOtherInstance(urls); else windows.open(urls, false);
+  if (w) w.openFromOtherInstance(urls); else windows.openProfile(Profiles.lastUsed(), urls);
 });
-app.on('open-url', (e, url) => { e.preventDefault(); const w = windows.last(); if (w) w.openFromOtherInstance([url]); else pendingUrls.push(url); });
+app.on('open-url', (e, url) => { e.preventDefault(); const w = windows.last(); if (w) w.openFromOtherInstance([url]); else if (ready) windows.openProfile(Profiles.lastUsed(), [url]); else pendingUrls.push(url); });
+let ready = false;
 const pendingUrls = [];
 
 app.whenReady().then(async () => {
+  // Sites see a plain Chrome user agent (no Electron/Mica tokens), like every other Chromium browser:
+  // bot checks such as Cloudflare's treat unusual user agents as suspicious.
+  const ua = session.defaultSession.getUserAgent().replace(/\s+(Electron|mica|Mica)\/\S+/g, '');
+  app.userAgentFallback = ua;
+  session.defaultSession.setUserAgent(ua);
+  app.on('session-created', s => { try { s.setUserAgent(ua); } catch { } });
   protocol.handle('mica', serveMica);
   appMenu();
-  windows.init({ store, UI_DIR, VERSION, serveMica });
-  await require('./extensions').loadAll(session.defaultSession);
-  windows.open(urlsFromArgs(process.argv).concat(pendingUrls), false);
+  Profiles.init({ serveMica });
+  windows.init({ UI_DIR, VERSION, serveMica });
+  ready = true;
+  const urls = urlsFromArgs(process.argv).concat(pendingUrls);
+  const id = profileArg(process.argv);
+  // like Chrome: with "Show on startup" on (and more than one profile), ask who's using Mica
+  if (!id && !urls.length && Profiles.ask() && Profiles.list().length > 1) windows.openPicker(true);
+  else await windows.openProfile(id && Profiles.exists(id) ? id : Profiles.lastUsed(), urls);
 });
 
 app.on('window-all-closed', () => { store.flush(); app.quit(); });

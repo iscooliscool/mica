@@ -1,12 +1,22 @@
-// Settings, bookmarks, folders and history, saved as small JSON files — the same files and formats
-// as Mica for Windows (Store.cs), so the shared UI and pages see exactly what they expect.
+// Settings, bookmarks, folders and history, saved as small JSON files. Every profile has its own
+// folder with the same files: the first profile uses the Mica folder itself (so data from earlier
+// versions is simply there), other profiles live in <Mica folder>/profiles/<id>.
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
-const Dir = process.env.MICA_DATA || path.join(app.getPath('appData'), 'Mica');
-const WallDir = path.join(Dir, 'wallpapers');
+// Windows keeps Mica's data in %LOCALAPPDATA%\Mica (where every earlier Mica for Windows kept it).
+const Root = process.env.MICA_DATA || (process.platform === 'win32'
+  ? path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Mica')
+  : path.join(app.getPath('appData'), 'Mica'));
+const Dir = Root;
+const WallDir = path.join(Root, 'wallpapers');
 fs.mkdirSync(WallDir, { recursive: true });
+
+// which profile folder a browser session belongs to (set by profiles.js)
+const sessionDirs = new WeakMap();
+function dirFor(ses) { return (ses && sessionDirs.get(ses)) || Root; }
+function setSessionDir(ses, dir) { sessionDirs.set(ses, dir); }
 
 function defaults() {
   const sc = (title, url) => ({ title, url });
@@ -23,25 +33,29 @@ function defaults() {
   };
 }
 
-function read(name, fallback) {
+function read(name, fallback, dir = Root) {
   try {
-    const p = path.join(Dir, name);
+    const p = path.join(dir, name);
     return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : fallback;
   } catch { return fallback; }
 }
 
-function write(name, data) {
-  const p = path.join(Dir, name), tmp = p + '.tmp';
+function write(name, data, dir = Root) {
+  const p = path.join(dir, name), tmp = p + '.tmp';
+  fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(data));
   fs.renameSync(tmp, p);
 }
 
 class Store {
-  constructor() {
-    this.settings = Object.assign(defaults(), read('settings.json', {}) || {});
-    this.bookmarks = toList(read('bookmarks.json', []));
-    this.folders = toList(read('folders.json', []));
-    this.history = toList(read('history.json', []));
+  // memory = true: a Guest window's store, which never touches the disk
+  constructor(dir = Root, memory = false, extra = null) {
+    this.dir = dir; this.memory = memory;
+    const r = (n, f) => memory ? f : read(n, f, dir);
+    this.settings = Object.assign(defaults(), r('settings.json', {}) || {}, extra || {});
+    this.bookmarks = toList(r('bookmarks.json', []));
+    this.folders = toList(r('folders.json', []));
+    this.history = toList(r('history.json', []));
     this.dirty = new Set();
     this.timer = null;
   }
@@ -49,8 +63,12 @@ class Store {
   bool(k) { return !!this.settings[k]; }
   set(k, v) { this.settings[k] = v; this.mark('settings'); }
   mark(what) { this.dirty.add(what); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 1500); }
+  read(name, fallback) { return this.memory ? fallback : read(name, fallback, this.dir); }
+  write(name, data) { if (!this.memory) write(name, data, this.dir); }
   flush() {
     clearTimeout(this.timer);
+    if (this.memory) { this.dirty.clear(); return; }
+    const write = (n, d) => this.write(n, d);
     for (const d of this.dirty) {
       try {
         if (d === 'settings') write('settings.json', this.settings);
@@ -89,4 +107,4 @@ class Store {
 
 function toList(v) { return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; }
 
-module.exports = { Store, Dir, WallDir, read, write };
+module.exports = { Store, Root, Dir, WallDir, read, write, dirFor, setSessionDir, defaults };

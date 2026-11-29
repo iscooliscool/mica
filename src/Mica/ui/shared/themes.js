@@ -36,7 +36,7 @@
       art: 'radial-gradient(1100px 520px at 50% -25%, rgba(124,108,255,.34), transparent 70%), radial-gradient(700px 420px at 100% 110%, rgba(70,200,255,.12), transparent 70%)',
     },
     win11: {
-      name: 'Windows 11', dark: false, accent: '#0067c0',
+      name: 'Daylight', dark: false, accent: '#0067c0',
       bg: '#efeff2', surface: '#efeff2', surface2: '#fbfbfb', text: '#1a1a1a', dim: '#5f5f5f',
       border: 'rgba(0,0,0,.075)', hover: 'rgba(0,0,0,.045)', page: '#fbfbfb',
       radius: 8, inset: 0, blur: 0, art: 'linear-gradient(180deg, #e9eef6, #efeff2 120px)',

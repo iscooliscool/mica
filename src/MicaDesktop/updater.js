@@ -1,5 +1,5 @@
 // Checks GitHub Releases for a newer Mica and picks the download for this system
-// (macOS: .dmg for this chip; Linux: .AppImage, or .deb if Mica was installed from one).
+// (Windows: the installer; macOS: .dmg for this chip; Linux: .AppImage, or .deb if Mica was installed from one).
 const Repo = 'iscooliscool/mica';
 const RepoUrl = 'https://github.com/' + Repo;
 
@@ -20,7 +20,29 @@ function pick(assets) {
     if (!process.env.APPIMAGE) { const deb = find(/linux.*amd64\.deb$|linux.*x64\.deb$/i); if (deb) return deb; }
     return find(/linux.*\.AppImage$/i);
   }
+  if (process.platform === 'win32') {
+    // a 32-bit Mica stays 32-bit
+    return process.arch === 'ia32' ? find(/Setup-32bit\.exe$/i) || find(/Setup\.exe$/i) : find(/Setup\.exe$/i);
+  }
   return null;
+}
+
+// Windows: download the installer and run it; it closes Mica, updates it and opens it again.
+async function installWindows(url, onProgress) {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mica' } });
+  if (!r.ok || !r.body) throw new Error('Download failed');
+  const total = Number(r.headers.get('content-length')) || 0;
+  const file = path.join(os.tmpdir(), 'Mica-Setup-' + Date.now() + '.exe');
+  const out = fs.createWriteStream(file);
+  let got = 0, lastPct = -1;
+  for await (const chunk of r.body) {
+    out.write(chunk); got += chunk.length;
+    const pct = total ? Math.floor(got * 100 / total) : 0;
+    if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
+  }
+  await new Promise((res, rej) => out.end(e => e ? rej(e) : res()));
+  require('child_process').spawn(file, ['--updated'], { detached: true, stdio: 'ignore' }).unref();
 }
 
 async function check(current) {
@@ -35,4 +57,4 @@ async function check(current) {
   } catch { return null; }
 }
 
-module.exports = { check, RepoUrl, newer };
+module.exports = { check, RepoUrl, newer, installWindows };

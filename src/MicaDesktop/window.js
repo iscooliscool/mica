@@ -5,18 +5,18 @@ const path = require('path');
 const fs = require('fs');
 const Downloads = require('./downloads');
 const Extensions = require('./extensions');
-const Passwords = require('./passwords');
+const Profiles = require('./profiles');
 const Updater = require('./updater');
 const Importer = require('./importer');
-const { Dir } = require('./store');
+const { Root, setSessionDir } = require('./store');
 
-let store, UI_DIR, VERSION, serveMica;
+let UI_DIR, VERSION, serveMica;
 const all = [];
 let nextTabId = 1;
 const isMac = process.platform === 'darwin';
 
 function init(o) {
-  ({ store, UI_DIR, VERSION, serveMica } = o);
+  ({ UI_DIR, VERSION, serveMica } = o);
   // what each page gets injected, chosen from its URL (see preload.js)
   ipcMain.on('mica-boot', (e, url) => {
     const w = owner(e.sender);
@@ -26,14 +26,31 @@ function init(o) {
     const w = owner(e.sender);
     if (w && m && typeof m === 'object') w.onMessage(e.sender, m);
   });
-  Downloads.init(store);
-  Downloads.onChange = d => { for (const w of all) w.onDownloadChanged(d); };
-  Passwords.init(Dir);
+  Downloads.init();
+  Downloads.onChange = d => { for (const w of all) if (w.onDownloadChanged) w.onDownloadChanged(d); };
 }
 
 function owner(wc) { return all.find(w => w.owns(wc)); }
-function last() { return all[all.length - 1]; }
-function open(urls, incognito) { const w = new MicaWindow(urls || [], incognito); all.push(w); return w; }
+function last() { const b = all.filter(w => !w.picker); return b[b.length - 1]; }
+function open(urls, incognito, profile) {
+  if (!profile) { const l = last(); profile = l ? l.profile : null; }
+  const w = new MicaWindow(urls || [], incognito, profile);
+  all.push(w);
+  return w;
+}
+// Opens (or brings forward) a window for a profile, loading the profile first.
+async function openProfile(id, urls, incognito) {
+  if (id === 'guest') { const g = Profiles.guest(); return open(urls || [], false, g); }
+  const prof = await Profiles.get(id);
+  Profiles.setLast(prof.id);
+  const existing = all.filter(w => w.profile === prof && !w.incognito && !w.picker).pop();
+  if (existing && !incognito && (!urls || !urls.length)) { existing.focusWindow(); return existing; }
+  if (existing && !incognito) { existing.openFromOtherInstance(urls); return existing; }
+  return open(urls || [], !!incognito, prof);
+}
+function windowsOf(id) { return all.filter(w => w.profile && w.profile.id === id); }
+// every browser window (not the profile picker) gets the new profile list
+function broadcastProfiles() { for (const w of all) if (w.sendProfiles) w.sendProfiles(); }
 function saveAll() { for (const w of all) w.saveEverything(); }
 
 const readUi = rel => { try { return fs.readFileSync(path.join(UI_DIR, rel), 'utf8'); } catch { return ''; } };
@@ -42,6 +59,8 @@ const readUi = rel => { try { return fs.readFileSync(path.join(UI_DIR, rel), 'ut
 // websites get the page scripts (print, passwords, picture-in-picture, "Add to Mica").
 function bootForPage(url, w) {
   if (!url) return {};
+  const store = (w && w.store) || (last() || {}).store;
+  if (!store) return {};
   if (url.startsWith('mica://ui/')) return { vars: uiBootVars(w) };
   if (url.startsWith('mica://')) {
     return { vars: 'window.__micaWallBase="mica://wall/";window.__micaBoot=' + JSON.stringify({ settings: store.settings, sys: sysObject(w), bookmarks: store.bookmarks, incognito: !!(w && w.incognito) }) + ';' };
@@ -77,16 +96,16 @@ function sysObject(w) {
   const ramGB = Math.round(os.totalmem() / 1073741824 * 10) / 10;
   return {
     ramGB, cores: os.cpus().length, cpu: (os.cpus()[0] || {}).model || '', slow: ramGB <= 4 || os.cpus().length <= 2,
-    recommendSleep: ramGB <= 8, hasChrome: Importer.has('chrome'), hasEdge: Importer.has('edge'),
+    recommendSleep: ramGB <= 8, hasChrome: Importer.has('chrome'),
     is64: process.arch !== 'ia32', version: VERSION, repo: Updater.RepoUrl,
     engine: 'Chromium ' + process.versions.chrome, incognito: !!(w && w.incognito),
     platform: process.platform,
   };
 }
 
-const SEARCH = { duckduckgo: 'https://duckduckgo.com/?q=', bing: 'https://www.bing.com/search?q=', brave: 'https://search.brave.com/search?q=' };
-function searchUrl(q) { return (SEARCH[store.get('search')] || 'https://www.google.com/search?q=') + encodeURIComponent(q); }
-function resolve(q) {
+const SEARCH = { duckduckgo: 'https://duckduckgo.com/?q=', brave: 'https://search.brave.com/search?q=' };
+function searchUrl(q, store) { store = store || (last() || {}).store; return (SEARCH[store ? store.get('search') : ''] || 'https://www.google.com/search?q=') + encodeURIComponent(q); }
+function resolve(q, store) {
   q = (q || '').trim();
   if (!q) return null;
   if (/^mica:\/\//i.test(q)) return q.toLowerCase();
@@ -96,7 +115,7 @@ function resolve(q) {
     if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:]+\])(:\d+)?([/?#].*)?$/.test(q)) return 'http://' + q;
     if (/^[^\s/?#]+\.[a-zA-Z][a-zA-Z0-9-]{1,}(:\d+)?([/?#].*)?$/.test(q)) return 'https://' + q;
   }
-  return searchUrl(q);
+  return searchUrl(q, store);
 }
 // mica://x is served straight by the protocol handler; what the address bar shows is the same
 // address, except that links between pages (mica://extensions/settings.html) show as mica://settings.
@@ -113,8 +132,12 @@ function display(u) {
 }
 
 class MicaWindow {
-  constructor(urls, incognito) {
+  constructor(urls, incognito, profile) {
     this.incognito = !!incognito;
+    this.profile = profile;
+    this.store = profile.store;
+    this.pw = profile.pw;
+    this.guest = !!profile.guest;
     this.tabs = [];
     this.active = null;
     this.splitA = this.splitB = null;
@@ -133,18 +156,21 @@ class MicaWindow {
     this.dev = null; this.devOpen = false; this.devTab = null;
     this.extView = null; this.extOpen = false; this.extPanelId = null;
     this.extPopup = null; this.extPopupId = null;
-    this.ses = incognito ? session.fromPartition('mica-private-' + Date.now()) : session.defaultSession;
-    if (incognito) { try { this.ses.protocol.handle('mica', serveMica); } catch { } }
+    this.ses = incognito ? session.fromPartition('mica-private-' + Date.now()) : profile.ses;
+    if (incognito) { setSessionDir(this.ses, profile.dir); try { this.ses.protocol.handle('mica', serveMica); } catch { } }
     Downloads.hook(this.ses);
     this.hookPermissions();
 
-    const wb = store.get('window') || {};
+    const wb = this.store.get('window') || {};
     const opts = {
       width: wb.w || 1280, height: wb.h || 820, minWidth: 520, minHeight: 360,
-      backgroundColor: '#eceef3', show: false, title: incognito ? 'Mica (Private)' : 'Mica',
+      backgroundColor: '#eceef3', show: false, title: 'Mica' + this.titleSuffix(),
       icon: path.join(UI_DIR, 'img', 'mica-256.png'),
     };
     if (wb.x != null && wb.y != null && screen.getAllDisplays().some(d => wb.x >= d.bounds.x - 50 && wb.x < d.bounds.x + d.bounds.width)) { opts.x = wb.x; opts.y = wb.y; }
+    // don't open exactly on top of another Mica window
+    if (opts.x == null) { const c = screen.getPrimaryDisplay().workArea; opts.x = c.x + Math.max(0, Math.round((c.width - opts.width) / 2)); opts.y = c.y + Math.max(0, Math.round((c.height - opts.height) / 2)); }
+    for (let i = 0; i < 8 && all.some(w => w.win && !w.win.isDestroyed() && Math.abs(w.win.getBounds().x - opts.x) < 8 && Math.abs(w.win.getBounds().y - opts.y) < 8); i++) { opts.x += 28; opts.y += 28; }
     if (isMac) { opts.titleBarStyle = 'hidden'; opts.trafficLightPosition = { x: 14, y: 14 }; }
     else opts.frame = false;
     this.win = new BaseWindow(opts);
@@ -170,19 +196,91 @@ class MicaWindow {
     this.win.on('close', () => this.saveEverything());
     this.win.on('closed', () => {
       for (const t of this.tabs) this.disposeView(t);
+      // views in a closed BaseWindow aren't destroyed by Electron: close them, or they stay in memory
+      for (const v of [this.ui, this.ai, this.dev, this.extView, this.extPopup]) { try { if (v && !v.webContents.isDestroyed()) v.webContents.close(); } catch { } }
       clearInterval(this.sleepTimer); clearInterval(this.memTimer);
       const i = all.indexOf(this); if (i >= 0) all.splice(i, 1);
     });
 
-    if (store.bool('restoreSession') && !incognito) this.restoreSession(urls.length === 0);
-    for (const u of urls) this.newTab(resolve(u) || 'mica://newtab');
+    if (this.store.bool('restoreSession') && !incognito && !this.guest && !all.some(w => w.profile === profile && !w.incognito)) this.restoreSession(urls.length === 0);
+    for (const u of urls) this.newTab(this.resolve(u) || 'mica://newtab');
     if (this.tabs.length === 0) this.newTab('mica://newtab');
     else if (!this.active) this.activate(this.tabs[this.tabs.length - 1]);
 
     this.ticks = 0;
     this.sleepTimer = setInterval(() => this.sleepTick(), 15000);
-    this.memTimer = setInterval(() => { if (store.bool('showMemory')) this.sendMemory(); }, 2500);
+    this.memTimer = setInterval(() => { if (this.store.bool('showMemory')) this.sendMemory(); }, 2500);
     this.win.show();
+  }
+
+  // " (Private)", " - Guest", or the profile's name once there's more than one profile
+  titleSuffix() {
+    if (this.guest) return ' - Guest';
+    const name = Profiles.list().length > 1 && this.profile.meta ? ' - ' + this.profile.meta.name : '';
+    return name + (this.incognito ? ' (Private)' : '');
+  }
+  peers() { return all.filter(w => w.profile === this.profile && w.sendSettings); }
+  resolve(q) { return resolve(q, this.store); }
+  searchUrl(q) { return searchUrl(q, this.store); }
+  focusWindow() { if (this.win.isMinimized()) this.win.restore(); this.win.show(); this.win.focus(); }
+
+  // ---------------- profiles ----------------
+  profileInfo() {
+    const cur = this.profile && this.profile.meta;
+    return {
+      type: 'profiles', guest: !!this.guest, incognito: this.incognito,
+      current: cur ? { id: cur.id, name: cur.name, color: cur.color, avatar: cur.avatar } : null,
+      list: Profiles.list().map(p => ({ id: p.id, name: p.name, color: p.color, avatar: p.avatar, open: windowsOf(p.id).some(w => !w.picker) })),
+      ask: Profiles.ask(), canShortcut: process.platform !== 'darwin',
+      colors: Profiles.COLORS, avatars: Profiles.AVATARS,
+    };
+  }
+  sendProfiles() {
+    if (this.win.isDestroyed()) return;
+    this.postUi(this.profileInfo());
+    this.win.setTitle((this.active ? this.active.title + ' - ' : '') + 'Mica' + this.titleSuffix());
+  }
+  async profileCommand(cmd, m, reply) {
+    switch (cmd) {
+      case 'profiles': reply(this.profileInfo()); return true;
+      case 'profileSwitch': if (m.id) await openProfile(m.id, []); return true;
+      case 'profileGuest': await openProfile('guest', []); return true;
+      case 'profileManage': openPicker(false); return true;
+      case 'profileAsk': Profiles.setAsk(!!m.on); broadcastProfiles(); return true;
+      case 'profileAdd': {
+        const p = Profiles.create({ name: m.name, color: m.color, avatar: m.avatar, settings: this.store ? { theme: this.store.get('theme'), tabs: this.store.get('tabs') } : {} }, VERSION);
+        if (m.shortcut) Profiles.makeShortcut(p.id);
+        broadcastProfiles();
+        await openProfile(p.id, []);
+        return true;
+      }
+      case 'profileEdit': {
+        const id = m.id || this.profile.id;
+        const before = Profiles.meta(id);
+        const oldColor = before && before.color;
+        const p = Profiles.update(id, m);
+        if (!p) return true;
+        // a new profile color also becomes its accent color, unless the accent was changed by hand
+        const ws = windowsOf(id).filter(w => w.store);
+        const st = ws.length ? ws[0].store : null;
+        if (st && m.color && (!st.get('accent') || st.get('accent') === oldColor)) { st.set('accent', m.color); for (const w of ws) if (w.sendSettings) w.sendSettings(); }
+        if (m.shortcut) Profiles.makeShortcut(id);
+        broadcastProfiles();
+        return true;
+      }
+      case 'profileShortcut': reply({ type: 'toast', text: Profiles.makeShortcut(m.id || (this.profile && this.profile.id)) ? 'Shortcut added to your desktop' : "Couldn't add a shortcut", icon: 'check' }); return true;
+      case 'profileStats': reply({ type: 'profileStats', id: m.id, stats: await Profiles.stats(m.id) }); return true;
+      case 'profileDelete': {
+        if (Profiles.list().length <= 1) return true;
+        for (const w of windowsOf(m.id)) { w.deleting = true; try { w.win.close(); } catch { } }
+        await new Promise(r => setTimeout(r, 400));
+        await Profiles.remove(m.id);
+        broadcastProfiles();
+        if (!all.some(w => !w.picker)) openPicker(false);
+        return true;
+      }
+    }
+    return false;
   }
 
   owns(wc) {
@@ -222,7 +320,7 @@ class MicaWindow {
             id: t.id, title: t.title, url: t.url, favicon: t.favicon, loading: t.loading, asleep: !t.view,
             audible: t.audible, muted: t.muted,
             canBack: !!(nav && nav.canGoBack()), canForward: !!(nav && nav.canGoForward()),
-            bookmarked: store.isBookmarked(this.bookmarkKey(t)),
+            bookmarked: this.store.isBookmarked(this.bookmarkKey(t)),
           };
         }),
         activeId: this.active ? this.active.id : 0,
@@ -234,12 +332,12 @@ class MicaWindow {
     });
   }
   sendSettings() {
-    const msg = { type: 'settings', settings: store.settings };
+    const msg = { type: 'settings', settings: this.store.settings };
     this.postUi(msg);
     for (const t of this.tabs) if (t.view && t.url.startsWith('mica://')) this.post(t, msg);
   }
   sendBookmarks() {
-    const msg = { type: 'bookmarks', list: store.bookmarks, folders: store.folders };
+    const msg = { type: 'bookmarks', list: this.store.bookmarks, folders: this.store.folders };
     this.postUi(msg);
     for (const t of this.tabs) if (t.view && t.url.startsWith('mica://')) this.post(t, msg);
   }
@@ -307,12 +405,12 @@ class MicaWindow {
       if (t.title === 'Loading…' || !t.title) t.title = wc.getTitle() || display(wc.getURL());
       this.sendState();
     });
-    wc.on('did-navigate', (_e, url) => { upd(); if (!this.incognito) store.addHistory(url, wc.getTitle()); });
+    wc.on('did-navigate', (_e, url) => { upd(); if (!this.incognito && !this.guest) this.store.addHistory(url, wc.getTitle()); });
     wc.on('did-navigate-in-page', upd);
     wc.on('page-title-updated', (_e, title) => {
       t.title = title || display(wc.getURL());
-      if (!this.incognito) store.updateHistoryTitle(wc.getURL(), title);
-      if (t === this.active) this.win.setTitle(t.title + (this.incognito ? ' - Mica (Private)' : ' - Mica'));
+      if (!this.incognito) this.store.updateHistoryTitle(wc.getURL(), title);
+      if (t === this.active) this.win.setTitle(t.title + ' - Mica' + this.titleSuffix());
       this.sendState();
     });
     wc.on('page-favicon-updated', (_e, icons) => { t.favicon = icons[0] || ''; this.sendState(); });
@@ -349,7 +447,7 @@ class MicaWindow {
     if (t.pendingPwToken) { const tok = t.pendingPwToken; t.pendingPwToken = null; this.showSavePrompt(tok); }
     t.lastActive = Date.now();
     if (!t.view) this.wake(t);
-    this.win.setTitle(t.title + (this.incognito ? ' - Mica (Private)' : ' - Mica'));
+    this.win.setTitle(t.title + ' - Mica' + this.titleSuffix());
     this.applyLayout();
     this.sendState();
     if (this.findTab && this.findTab !== t) { this.findStop(); this.postUi({ type: 'closeFind' }); }
@@ -388,7 +486,7 @@ class MicaWindow {
 
   sleepTick() {
     this.ticks++;
-    const mins = Number(store.get('sleepMinutes', 5));
+    const mins = Number(this.store.get('sleepMinutes', 5));
     for (const t of this.tabs.slice()) {
       if (!t.view || t === this.active || t === this.splitA || t === this.splitB || t.audible) continue;
       if (t.url.startsWith('mica://')) continue;
@@ -482,7 +580,7 @@ class MicaWindow {
     }
     // A picture of the pages goes behind the raised UI, so menus and dialogs draw over the page.
     const shots = [];
-    if (!store.bool('potato')) {
+    if (!this.store.bool('potato')) {
       const snap = async (key, v) => {
         if (!v || !v.getVisible()) return;
         try { const img = await v.webContents.capturePage(); shots.push({ key, src: 'data:image/jpeg;base64,' + img.toJPEG(80).toString('base64') }); } catch { }
@@ -509,8 +607,9 @@ class MicaWindow {
   handleKey(i, mod) {
     const k = (i.key || '').toLowerCase();
     const shift = i.shift, alt = i.alt;
-    if (mod && !shift && (k === 't' || k === 'n') && !alt) { if (k === 'n') open([], false); else this.newTab('mica://newtab'); return true; }
-    if (mod && shift && k === 'n') { open([], true); return true; }
+    if (mod && !shift && (k === 't' || k === 'n') && !alt) { if (k === 'n') open([], false, this.profile); else this.newTab('mica://newtab'); return true; }
+    if (mod && shift && k === 'n') { open([], true, this.profile); return true; }
+    if (mod && shift && k === 'm') { this.postUi({ type: 'openProfileMenu' }); this.ui.webContents.focus(); return true; }
     if (mod && !shift && k === 'w') { this.closeTab(this.active); return true; }
     if (mod && shift && k === 't') { this.reopenClosed(); return true; }
     if (i.control && k === 'tab') { this.cycle(shift ? -1 : 1); return true; }
@@ -538,7 +637,7 @@ class MicaWindow {
     if (k === 'f11' || (isMac && i.meta && i.control && k === 'f')) { this.win.setFullScreen(!this.win.isFullScreen()); return true; }
     if (mod && /^[1-9]$/.test(k)) { const n = +k; this.activate(n === 9 ? this.tabs[this.tabs.length - 1] : this.tabs[n - 1]); return true; }
     if (k === 'escape' && this.extPopup) { this.closeExtPopup(); return true; }
-    if (mod && shift && k === 'a' && store.bool('aiEnabled')) { this.toggleAi(!this.aiOpen); return true; }
+    if (mod && shift && k === 'a' && this.store.bool('aiEnabled')) { this.toggleAi(!this.aiOpen); return true; }
     return false;
   }
 
@@ -563,15 +662,15 @@ class MicaWindow {
         this.overlay = false;
         this.applyLayout();
         this.postUi({ type: 'sys', sys: sysObject(this) });
-        this.sendSettings(); this.sendBookmarks(); this.sendState();
-        if (store.bool('showMemory')) this.sendMemory();
-        if (this.incognito) break;
-        const seen = store.get('whatsNewSeen', null);
+        this.sendSettings(); this.sendBookmarks(); this.sendState(); this.sendProfiles();
+        if (this.store.bool('showMemory')) this.sendMemory();
+        if (this.incognito || this.guest) break;
+        const seen = this.store.get('whatsNewSeen', null);
         if (seen !== VERSION) {
-          if (seen == null && !store.bool('firstRunDone')) { store.set('whatsNewSeen', VERSION); store.flush(); }
+          if (seen == null && !this.store.bool('firstRunDone')) { this.store.set('whatsNewSeen', VERSION); this.store.flush(); }
           else this.postUi({ type: 'whatsNew', version: VERSION });
         }
-        if (!store.bool('firstRunDone')) this.postUi({ type: 'startTour', first: true });
+        if (!this.store.bool('firstRunDone')) this.postUi({ type: 'startTour', first: true });
         else this.autoCheckUpdate();
         this.sendExtToolbar();
         break;
@@ -591,11 +690,11 @@ class MicaWindow {
       case 'raise': if (this.overlay) this.restack(); break;
       case 'focusUi': if (this.overlay) this.ui.webContents.focus(); break;
       case 'focusPage': if (!this.overlay && wc) wc.focus(); break;
-      case 'whatsNewSeen': store.set('whatsNewSeen', VERSION); store.flush(); break;
+      case 'whatsNewSeen': this.store.set('whatsNewSeen', VERSION); this.store.flush(); break;
       case 'pwFill': this.fillLogin(m.id); break;
       case 'pwSaveAnswer': this.answerSave(m); break;
 
-      case 'newTab': this.newTab(resolve(m.url) || 'mica://newtab'); break;
+      case 'newTab': this.newTab(this.resolve(m.url) || 'mica://newtab'); break;
       case 'closeTab': this.closeTab(this.find(m.id)); break;
       case 'activate': this.activate(this.find(m.id)); break;
       case 'moveTab': {
@@ -611,10 +710,10 @@ class MicaWindow {
       case 'sleepAll': for (const t of this.tabs.slice()) this.sleep(t); this.sendMemory(); break;
       case 'mute': { const t = this.find(m.id); if (t && t.view) { t.muted = !t.view.webContents.isAudioMuted(); t.view.webContents.setAudioMuted(t.muted); this.sendState(); } break; }
       case 'reopen': this.reopenClosed(); break;
-      case 'incognito': open([], true); break;
+      case 'incognito': open([], true, this.profile); break;
 
       case 'navigate': {
-        const url = resolve(m.text);
+        const url = this.resolve(m.text);
         if (!url || !this.active) break;
         if (!this.active.view) { this.active.url = url; this.wake(this.active); }
         else this.active.view.webContents.loadURL(url).catch(() => { });
@@ -657,11 +756,11 @@ class MicaWindow {
       case 'extPanelClose': this.closeExtPanel(); break;
       case 'extPopupClose': this.closeExtPopup(); break;
       case 'extToolbar': this.sendExtToolbar(); break;
-      case 'tourDone': store.set('firstRunDone', true); store.flush(); break;
+      case 'tourDone': this.store.set('firstRunDone', true); this.store.flush(); break;
       case 'update': this.runUpdate(); break;
-      case 'skipUpdate': if (this.pendingUpdate) store.set('skipVersion', this.pendingUpdate.version); this.pendingUpdate = null; this.sendState(); break;
+      case 'skipUpdate': if (this.pendingUpdate) this.store.set('skipVersion', this.pendingUpdate.version); this.pendingUpdate = null; this.sendState(); break;
       case 'later': this.pendingUpdate = null; this.sendState(); break;
-      default: this.handleShared(cmd, m, msg => this.postUi(msg));
+      default: if (cmd.startsWith('profile')) { this.profileCommand(cmd, m, msg => this.postUi(msg)); break; } this.handleShared(cmd, m, msg => this.postUi(msg));
     }
   }
 
@@ -670,25 +769,25 @@ class MicaWindow {
     const cmd = m.cmd || '';
     if (cmd.startsWith('pw') && t.url === 'mica://passwords' && this.passwordPageCommand(t, cmd, m)) return;
     switch (cmd) {
-      case 'hello': this.post(t, { type: 'init', settings: store.settings, sys: sysObject(this), bookmarks: store.bookmarks, incognito: this.incognito }); break;
+      case 'hello': this.post(t, { type: 'init', settings: this.store.settings, sys: sysObject(this), bookmarks: this.store.bookmarks, incognito: this.incognito }); break;
       case 'extList': this.sendExtensions(t); break;
       case 'extToggle': Extensions.setEnabled(this.ses, m.id, !!m.on).then(() => { this.sendExtensions(t); this.sendExtToolbar(); }); break;
       case 'extRemove': if (this.extPanelId === m.id) this.closeExtPanel(); Extensions.remove(this.ses, m.id).then(() => { this.sendExtensions(t); this.sendExtToolbar(); }); break;
       case 'extOpen': if (m.url && m.url.startsWith('chrome-extension://')) this.newTab(m.url); break;
-      case 'navigate': { const url = resolve(m.text); if (url && t.view) t.view.webContents.loadURL(url).catch(() => { }); break; }
+      case 'navigate': { const url = this.resolve(m.text); if (url && t.view) t.view.webContents.loadURL(url).catch(() => { }); break; }
       case 'history': {
         const q = (m.q || '').toLowerCase();
-        const list = store.history.filter(h => !q || (h.url || '').toLowerCase().includes(q) || (h.title || '').toLowerCase().includes(q)).slice(0, m.limit || 300);
+        const list = this.store.history.filter(h => !q || (h.url || '').toLowerCase().includes(q) || (h.title || '').toLowerCase().includes(q)).slice(0, m.limit || 300);
         this.post(t, { type: 'history', list });
         break;
       }
       case 'deleteHistory':
-        if (m.url == null) store.history.length = 0; else store.history = store.history.filter(h => h.url !== m.url);
-        store.mark('history');
+        if (m.url == null) this.store.history.length = 0; else this.store.history = this.store.history.filter(h => h.url !== m.url);
+        this.store.mark('history');
         this.post(t, { type: 'historyChanged' });
         break;
       case 'memory': this.sendMemory(); break;
-      default: this.handleShared(cmd, m, msg => this.post(t, msg));
+      default: if (cmd.startsWith('profile')) { this.profileCommand(cmd, m, msg => this.post(t, msg)); break; } this.handleShared(cmd, m, msg => this.post(t, msg));
     }
   }
 
@@ -697,9 +796,9 @@ class MicaWindow {
     switch (cmd) {
       case 'setSetting': this.setSetting(m.key, m.value); break;
       case 'setSettings': if (m.values) for (const k of Object.keys(m.values)) this.setSetting(k, m.values[k], false); this.sendSettings(); break;
-      case 'openUrl': { const url = resolve(m.url); if (url) this.newTab(url, !m.background); break; }
-      case 'addBookmark': if (!store.isBookmarked(m.url)) store.toggleBookmark(m.url, m.title); this.sendBookmarks(); this.sendState(); break;
-      case 'removeBookmark': store.bookmarks = store.bookmarks.filter(b => b.url !== m.url); store.mark('bookmarks'); this.sendBookmarks(); this.sendState(); break;
+      case 'openUrl': { const url = this.resolve(m.url); if (url) this.newTab(url, !m.background); break; }
+      case 'addBookmark': if (!this.store.isBookmarked(m.url)) this.store.toggleBookmark(m.url, m.title); this.sendBookmarks(); this.sendState(); break;
+      case 'removeBookmark': this.store.bookmarks = this.store.bookmarks.filter(b => b.url !== m.url); this.store.mark('bookmarks'); this.sendBookmarks(); this.sendState(); break;
       case 'addFolder': this.addFolder(m.parent || '', m.name, m.bar !== false); break;
       case 'renameFolder': this.renameFolder(m.path, m.name); break;
       case 'deleteFolder': this.deleteFolder(m.path); break;
@@ -709,7 +808,7 @@ class MicaWindow {
       case 'clearData': this.clearData(m.what || 'cache', reply); break;
       case 'checkUpdate': this.manualCheckUpdate(reply); break;
       case 'restart': app.relaunch(); app.exit(0); break;
-      case 'openFolder': shell.openPath(m.which === 'data' ? Dir : this.screenshotDir()); break;
+      case 'openFolder': shell.openPath(m.which === 'data' ? this.profile.dir : this.screenshotDir()); break;
       case 'setDefault':
         if (isMac) shell.openExternal('x-apple.systempreferences:com.apple.preference.general');
         else { try { app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https'); reply({ type: 'toast', text: 'Asked your system to make Mica the default browser', icon: 'check' }); } catch { } }
@@ -720,9 +819,9 @@ class MicaWindow {
 
   setSetting(key, value, broadcast = true) {
     if (!key || key === 'window') return;
-    store.set(key, value);
-    if (key === 'aiEnabled' && !store.bool('aiEnabled')) this.toggleAi(false);
-    if (broadcast) { for (const w of all) w.sendSettings(); }
+    this.store.set(key, value);
+    if (key === 'aiEnabled' && !this.store.bool('aiEnabled')) this.toggleAi(false);
+    if (broadcast) { for (const w of this.peers()) w.sendSettings(); }
   }
 
   openInternal(page) {
@@ -739,8 +838,8 @@ class MicaWindow {
     if (!q) return out;
     const seen = new Set();
     const match = src => src.filter(x => (x.url || '').toLowerCase().includes(q) || (x.title || '').toLowerCase().includes(q));
-    for (const b of match(store.bookmarks).slice(0, 3)) if (!seen.has(b.url)) { seen.add(b.url); out.push({ kind: 'bookmark', url: b.url, title: b.title }); }
-    for (const h of match(store.history).sort((a, b) => (b.visits || 0) - (a.visits || 0)).slice(0, 8)) {
+    for (const b of match(this.store.bookmarks).slice(0, 3)) if (!seen.has(b.url)) { seen.add(b.url); out.push({ kind: 'bookmark', url: b.url, title: b.title }); }
+    for (const h of match(this.store.history).sort((a, b) => (b.visits || 0) - (a.visits || 0)).slice(0, 8)) {
       if (out.length >= 6) break;
       if (!seen.has(h.url)) { seen.add(h.url); out.push({ kind: 'history', url: h.url, title: h.title }); }
     }
@@ -752,46 +851,46 @@ class MicaWindow {
   toggleBookmarkActive() {
     const url = this.bookmarkKey(this.active);
     if (!url || url === 'mica://newtab') return;
-    const had = store.isBookmarked(url);
-    if (had) { this.postUi({ type: 'bookmarkPopup', url, title: (store.bookmarks.find(b => b.url === url) || {}).title, added: false }); return; }
-    store.toggleBookmark(url, this.active.title);
+    const had = this.store.isBookmarked(url);
+    if (had) { this.postUi({ type: 'bookmarkPopup', url, title: (this.store.bookmarks.find(b => b.url === url) || {}).title, added: false }); return; }
+    this.store.toggleBookmark(url, this.active.title);
     this.sendBookmarks(); this.sendState();
     this.postUi({ type: 'bookmarkPopup', url, title: this.active.title, added: true });
   }
   editBookmark(m) {
-    const b = store.bookmarks.find(x => x.url === m.url);
+    const b = this.store.bookmarks.find(x => x.url === m.url);
     const moveIt = m.folder !== undefined && m.folder !== null;
     const folder = moveIt ? cleanPath(m.folder) : null;
     if (b) {
       if (m.title && m.title.trim()) b.title = m.title.trim();
-      const nu = resolve(m.newUrl); if (nu) b.url = nu;
+      const nu = this.resolve(m.newUrl); if (nu) b.url = nu;
       if (moveIt) { b.folder = folder; b.bar = this.folderOnBar(folder); }
-      store.mark('bookmarks');
+      this.store.mark('bookmarks');
     } else if (m.create) {
-      const nu = resolve(m.newUrl || m.url);
-      if (nu && !store.isBookmarked(nu)) {
+      const nu = this.resolve(m.newUrl || m.url);
+      if (nu && !this.store.isBookmarked(nu)) {
         const nb = { url: nu, title: (m.title || '').trim() || nu, t: Date.now() };
         if (moveIt && folder) { nb.folder = folder; nb.bar = this.folderOnBar(folder); }
-        store.bookmarks.push(nb); store.mark('bookmarks');
+        this.store.bookmarks.push(nb); this.store.mark('bookmarks');
       }
     }
-    for (const w of all) { w.sendBookmarks(); w.sendState(); }
+    for (const w of this.peers()) { w.sendBookmarks(); w.sendState(); }
   }
   folderOnBar(p) {
     if (!p) return true;
     const top = p.split(' / ')[0];
-    const made = store.folders.find(f => f.path === top);
+    const made = this.store.folders.find(f => f.path === top);
     if (made) return made.bar !== false;
-    const any = store.bookmarks.find(b => inside(b.folder || '', top));
+    const any = this.store.bookmarks.find(b => inside(b.folder || '', top));
     return !any || any.bar !== false;
   }
   addFolder(parent, name, bar) {
     parent = cleanPath(parent); name = cleanName(name);
     if (!name) return;
     const p = parent ? parent + ' / ' + name : name;
-    if (!store.folders.some(f => f.path === p)) store.folders.push({ path: p, bar: parent ? this.folderOnBar(parent) : bar, t: Date.now() });
-    store.mark('bookmarks');
-    for (const w of all) w.sendBookmarks();
+    if (!this.store.folders.some(f => f.path === p)) this.store.folders.push({ path: p, bar: parent ? this.folderOnBar(parent) : bar, t: Date.now() });
+    this.store.mark('bookmarks');
+    for (const w of this.peers()) w.sendBookmarks();
   }
   renameFolder(p, name) {
     p = cleanPath(p); name = cleanName(name);
@@ -800,18 +899,18 @@ class MicaWindow {
     const renamed = (cut < 0 ? '' : p.slice(0, cut + 3)) + name;
     if (renamed === p) return;
     const move = x => inside(x, p) ? renamed + x.slice(p.length) : x;
-    for (const b of store.bookmarks) if (inside(b.folder || '', p)) b.folder = move(b.folder);
-    for (const f of store.folders) if (inside(f.path || '', p)) f.path = move(f.path);
-    store.mark('bookmarks');
-    for (const w of all) w.sendBookmarks();
+    for (const b of this.store.bookmarks) if (inside(b.folder || '', p)) b.folder = move(b.folder);
+    for (const f of this.store.folders) if (inside(f.path || '', p)) f.path = move(f.path);
+    this.store.mark('bookmarks');
+    for (const w of this.peers()) w.sendBookmarks();
   }
   deleteFolder(p) {
     p = cleanPath(p);
     if (!p) return;
-    store.bookmarks = store.bookmarks.filter(b => !inside(b.folder || '', p));
-    store.folders = store.folders.filter(f => !inside(f.path || '', p));
-    store.mark('bookmarks');
-    for (const w of all) { w.sendBookmarks(); w.sendState(); }
+    this.store.bookmarks = this.store.bookmarks.filter(b => !inside(b.folder || '', p));
+    this.store.folders = this.store.folders.filter(f => !inside(f.path || '', p));
+    this.store.mark('bookmarks');
+    for (const w of this.peers()) { w.sendBookmarks(); w.sendState(); }
   }
 
   // ---------------- right-click menu (Mica's own, drawn by the UI) ----------------
@@ -823,8 +922,8 @@ class MicaWindow {
     const sep = () => { if (items.length && items[items.length - 1].kind !== 'separator') items.push({ id: -1, kind: 'separator', label: '', name: '', icon: '', enabled: true, check: false, key: '', children: null }); };
     if (p.linkURL) {
       add('Open link in new tab', 'plus', () => this.newTab(p.linkURL, false, t));
-      add('Open link in new window', 'external', () => open([p.linkURL], false));
-      add('Open link in private window', 'incognito', () => open([p.linkURL], true));
+      add('Open link in new window', 'external', () => open([p.linkURL], false, this.profile));
+      add('Open link in private window', 'incognito', () => open([p.linkURL], true, this.profile));
       add('Copy link address', 'link', () => clipboard.writeText(p.linkURL));
       sep();
     }
@@ -848,8 +947,8 @@ class MicaWindow {
     } else if (p.selectionText) {
       const sel = p.selectionText.trim();
       add('Copy', 'copy', () => wc.copy(), true, isMac ? '⌘C' : 'Ctrl+C');
-      add('Search for “' + (sel.length > 24 ? sel.slice(0, 24) + '…' : sel) + '”', 'search', () => this.newTab(searchUrl(sel), true, t));
-      if (store.bool('aiEnabled')) add('Ask Mica AI', 'sparkle', () => this.askAi(sel));
+      add('Search for “' + (sel.length > 24 ? sel.slice(0, 24) + '…' : sel) + '”', 'search', () => this.newTab(this.searchUrl(sel), true, t));
+      if (this.store.bool('aiEnabled')) add('Ask Mica AI', 'sparkle', () => this.askAi(sel));
       sep();
     }
     if (!p.linkURL && !p.isEditable && !p.selectionText && p.mediaType === 'none') {
@@ -973,9 +1072,9 @@ class MicaWindow {
   }
 
   // ---------------- AI panel ----------------
-  aiUrl() { return store.get('aiProvider') === 'chatgpt' ? 'https://chatgpt.com/' : 'https://duck.ai/'; }
+  aiUrl() { return this.store.get('aiProvider') === 'chatgpt' ? 'https://chatgpt.com/' : 'https://duck.ai/'; }
   toggleAi(on) {
-    if (on && !store.bool('aiEnabled')) return;
+    if (on && !this.store.bool('aiEnabled')) return;
     this.aiOpen = !!on;
     if (on) {
       this.closeExtPanel(true);
@@ -994,7 +1093,7 @@ class MicaWindow {
     this.applyLayout(); this.sendState();
   }
   async askAi(text) {
-    if (!store.bool('aiEnabled')) return;
+    if (!this.store.bool('aiEnabled')) return;
     if (!text) { const wc = this.activeWc(); if (wc) text = 'Summarize this page: ' + wc.getURL(); }
     if (!this.aiOpen) this.toggleAi(true);
     clipboard.writeText(text || '');
@@ -1133,13 +1232,13 @@ class MicaWindow {
     switch (m.__mica) {
       case 'print': if (t === this.active) this.print(); break;
       case 'pwSubmit': {
-        if (this.incognito || !store.get('savePasswords', true) || !Passwords.secure()) return;
-        const origin = Passwords.originOf(source);
+        if (this.incognito || !this.store.get('savePasswords', true) || !this.pw.secure()) return;
+        const origin = this.pw.originOf(source);
         const pass = m.pass;
         if (!origin || !pass || pass.length > 512) return;
         let user = String(m.user || '').trim().slice(0, 256);
-        if (Passwords.isNever(origin)) return;
-        if (Passwords.check(origin, user, pass) === 'same') return;
+        if (this.pw.isNever(origin)) return;
+        if (this.pw.check(origin, user, pass) === 'same') return;
         const token = require('crypto').randomUUID();
         this.pendingSaves = this.pendingSaves || {};
         for (const k of Object.keys(this.pendingSaves)) if (this.pendingSaves[k].tab === t) delete this.pendingSaves[k];
@@ -1150,13 +1249,13 @@ class MicaWindow {
       case 'pwFocus': {
         if (t !== this.active || !t.view) return;
         if (Date.now() - (this.overlayClosedAt || 0) < 700) return;
-        const origin = Passwords.originOf(source);
-        const list = Passwords.forOrigin(origin);
+        const origin = this.pw.originOf(source);
+        const list = this.pw.forOrigin(origin);
         if (!list.length || !m.rect) return;
         const b = t.view.getBounds(), z = t.view.webContents.getZoomFactor(), s = this.scale();
         this.suggestTab = t;
         this.postUi({
-          type: 'pwSuggest', site: Passwords.hostOf(origin),
+          type: 'pwSuggest', site: this.pw.hostOf(origin),
           items: list.slice(0, 8).map(l => ({ id: l.id, user: l.user || '(no username)' })),
           rect: { x: Math.round((b.x + m.rect.x * z) * s), y: Math.round((b.y + m.rect.y * z) * s), w: Math.round(m.rect.w * z * s), h: Math.round(m.rect.h * z * s) },
         });
@@ -1168,63 +1267,63 @@ class MicaWindow {
   showSavePrompt(token) {
     const p = (this.pendingSaves || {})[token];
     if (!p) return;
-    this.postUi({ type: 'pwSave', token, site: Passwords.hostOf(p.origin), user: p.user, update: Passwords.check(p.origin, p.user, p.pass) === 'update' });
+    this.postUi({ type: 'pwSave', token, site: this.pw.hostOf(p.origin), user: p.user, update: this.pw.check(p.origin, p.user, p.pass) === 'update' });
   }
   answerSave(m) {
     const p = (this.pendingSaves || {})[m.token];
     if (!p) return;
     delete this.pendingSaves[m.token];
     try {
-      if (m.answer === 'save') { Passwords.upsert(p.origin, m.user != null ? m.user : p.user, p.pass); this.postUi({ type: 'toast', text: 'Password saved', icon: 'key' }); }
-      else if (m.answer === 'never') Passwords.addNever(p.origin);
+      if (m.answer === 'save') { this.pw.upsert(p.origin, m.user != null ? m.user : p.user, p.pass); this.postUi({ type: 'toast', text: 'Password saved', icon: 'key' }); }
+      else if (m.answer === 'never') this.pw.addNever(p.origin);
     } catch (e) { this.postUi({ type: 'toast', text: "Couldn't save the password", icon: 'info' }); }
   }
   fillLogin(id) {
-    const t = this.suggestTab, l = Passwords.get(id);
+    const t = this.suggestTab, l = this.pw.get(id);
     if (!t || t !== this.active || !l || !t.view) return;
-    if (Passwords.originOf(t.view.webContents.getURL()) !== l.origin) return;
-    t.view.webContents.executeJavaScript('window.__micaFill&&window.__micaFill(' + JSON.stringify(l.user) + ',' + JSON.stringify(l.pass) + ')').then(() => Passwords.touch(l.id)).catch(() => { });
+    if (this.pw.originOf(t.view.webContents.getURL()) !== l.origin) return;
+    t.view.webContents.executeJavaScript('window.__micaFill&&window.__micaFill(' + JSON.stringify(l.user) + ',' + JSON.stringify(l.pass) + ')').then(() => this.pw.touch(l.id)).catch(() => { });
   }
   async authenticate(why) {
     if (Date.now() < (this.authUntil || 0)) return true;
-    const ok = await Passwords.verifyUser(this.win, why);
+    const ok = await this.pw.verifyUser(this.win, why);
     if (ok) this.authUntil = Date.now() + 120000;
     return ok;
   }
   passwordPageCommand(t, cmd, m) {
-    const list = () => this.post(t, { type: 'pwList', list: Passwords.all().map(l => ({ id: l.id, origin: l.origin, site: Passwords.hostOf(l.origin), user: l.user, used: l.used })), never: Passwords.neverList(), offer: store.get('savePasswords', true) });
+    const list = () => this.post(t, { type: 'pwList', list: this.pw.all().map(l => ({ id: l.id, origin: l.origin, site: this.pw.hostOf(l.origin), user: l.user, used: l.used })), never: this.pw.neverList(), offer: this.store.get('savePasswords', true) });
     const guarded = async (why, fn) => { if (!(await this.authenticate(why))) { this.post(t, { type: 'pwDenied' }); return; } fn(); };
     switch (cmd) {
       case 'pwList': list(); return true;
-      case 'pwReveal': guarded('show a saved password', () => { const l = Passwords.get(m.id); if (l) this.post(t, { type: 'pwRevealed', id: l.id, pass: l.pass }); }); return true;
+      case 'pwReveal': guarded('show a saved password', () => { const l = this.pw.get(m.id); if (l) this.post(t, { type: 'pwRevealed', id: l.id, pass: l.pass }); }); return true;
       case 'pwCopy': guarded('copy a saved password', () => {
-        const l = Passwords.get(m.id); if (!l) return;
+        const l = this.pw.get(m.id); if (!l) return;
         clipboard.writeText(l.pass); this.post(t, { type: 'pwCopied' });
         setTimeout(() => { try { if (clipboard.readText() === l.pass) clipboard.clear(); } catch { } }, 45000);
       }); return true;
       case 'pwSave':
-        if (m.id) guarded('change a saved password', () => { Passwords.edit(m.id, m.user, m.pass); list(); });
+        if (m.id) guarded('change a saved password', () => { this.pw.edit(m.id, m.user, m.pass); list(); });
         else {
           let site = String(m.site || '').trim(); if (!site.includes('://')) site = 'https://' + site;
-          const origin = Passwords.originOf(site);
+          const origin = this.pw.originOf(site);
           if (!origin || !m.pass) { this.post(t, { type: 'pwError', text: 'Enter a website and a password.' }); return true; }
-          Passwords.upsert(origin, m.user || '', m.pass); list();
+          this.pw.upsert(origin, m.user || '', m.pass); list();
         }
         return true;
-      case 'pwDelete': Passwords.remove(m.id); list(); return true;
-      case 'pwNeverRemove': Passwords.removeNever(m.origin); list(); return true;
+      case 'pwDelete': this.pw.remove(m.id); list(); return true;
+      case 'pwNeverRemove': this.pw.removeNever(m.origin); list(); return true;
       case 'pwOffer': this.setSetting('savePasswords', !!m.on); list(); return true;
       case 'pwImport':
         dialog.showOpenDialog(this.win, { title: 'Import passwords', filters: [{ name: 'Passwords CSV', extensions: ['csv'] }], properties: ['openFile'] }).then(r => {
           if (r.canceled || !r.filePaths[0]) return;
-          try { const n = Passwords.importCsv(r.filePaths[0]); list(); this.post(t, { type: 'pwImported', count: n }); }
+          try { const n = this.pw.importCsv(r.filePaths[0]); list(); this.post(t, { type: 'pwImported', count: n }); }
           catch (e) { this.post(t, { type: 'pwError', text: String(e.message || e) }); }
         });
         return true;
       case 'pwExport': guarded('export your saved passwords', () => {
-        dialog.showSaveDialog(this.win, { title: 'Export passwords', defaultPath: 'Mica Passwords.csv' }).then(r => {
+        dialog.showSaveDialog(this.win, { title: 'Export passwords', defaultPath: 'Mica this.pw.csv' }).then(r => {
           if (r.canceled || !r.filePath) return;
-          try { Passwords.exportCsv(r.filePath); this.post(t, { type: 'pwExported' }); } catch (e) { this.post(t, { type: 'pwError', text: String(e.message || e) }); }
+          try { this.pw.exportCsv(r.filePath); this.post(t, { type: 'pwExported' }); } catch (e) { this.post(t, { type: 'pwError', text: String(e.message || e) }); }
         });
       }); return true;
     }
@@ -1240,7 +1339,7 @@ class MicaWindow {
   sendDownloads(started, finished = 0) {
     const mine = Downloads.all().filter(x => x.window === this).slice(0, 12).map(Downloads.json);
     this.postUi({ type: 'downloads', list: mine, started, finished });
-    const all = Downloads.all().filter(x => !x.private || this.incognito).slice(0, 500).map(Downloads.json);
+    const all = Downloads.mineOf(this).slice(0, 500).map(Downloads.json);
     for (const t of this.tabs) if (t.url === 'mica://downloads' && t.view) this.post(t, { type: 'downloads', list: all });
   }
 
@@ -1251,8 +1350,8 @@ class MicaWindow {
       if (m.extensions !== false) this.quietTabsUntil = Date.now() + 120000;
       const r = await Importer.importFrom(store, this.ses, src, m.bookmarks !== false, m.history !== false, m.extensions !== false);
       this.quietTabsUntil = Date.now() + 20000;
-      if (r.bookmarks > 0 && !store.bool('bookmarksBar')) this.setSetting('bookmarksBar', true);
-      for (const w of all) w.sendBookmarks();
+      if (r.bookmarks > 0 && !this.store.bool('bookmarksBar')) this.setSetting('bookmarksBar', true);
+      for (const w of this.peers()) w.sendBookmarks();
       if (r.extensions > 0) this.sendExtToolbar();
       reply({ type: 'imported', source: src, from: m.from, bookmarks: r.bookmarks, history: r.history, extensions: r.extensions, extensionsFailed: r.extensionsFailed, error: r.error, count: r.error ? -2 : r.bookmarks + r.history + r.extensions });
     } catch (e) { reply({ type: 'imported', error: String(e.message || e), count: -2 }); }
@@ -1267,18 +1366,18 @@ class MicaWindow {
     reply({ type: 'wallpaper', name });
   }
   async clearData(what, reply) {
-    if (what === 'history') { store.history.length = 0; store.mark('history'); }
+    if (what === 'history') { this.store.history.length = 0; this.store.mark('history'); }
     else if (what === 'cookies') await this.ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage'] });
     else if (what === 'cache') await this.ses.clearCache();
-    else if (what === 'all') { store.history.length = 0; store.mark('history'); await this.ses.clearStorageData(); await this.ses.clearCache(); }
+    else if (what === 'all') { this.store.history.length = 0; this.store.mark('history'); await this.ses.clearStorageData(); await this.ses.clearCache(); }
     reply({ type: 'cleared', what });
   }
   async autoCheckUpdate() {
-    if (!store.get('updateCheck', true)) return;
-    if (Date.now() - Number(store.get('lastUpdateCheck', 0)) < 6 * 3600 * 1000) return;
-    store.set('lastUpdateCheck', Date.now());
+    if (!this.store.get('updateCheck', true)) return;
+    if (Date.now() - Number(this.store.get('lastUpdateCheck', 0)) < 6 * 3600 * 1000) return;
+    this.store.set('lastUpdateCheck', Date.now());
     const info = await Updater.check(VERSION);
-    if (info && info.version !== store.get('skipVersion')) { this.pendingUpdate = info; this.sendState(); }
+    if (info && info.version !== this.store.get('skipVersion')) { this.pendingUpdate = info; this.sendState(); }
   }
   async manualCheckUpdate(reply) {
     const info = await Updater.check(VERSION);
@@ -1289,20 +1388,27 @@ class MicaWindow {
   runUpdate() {
     const info = this.pendingUpdate;
     if (!info) return;
-    // the new version downloads in Mica; on macOS it's a .dmg, on Linux an AppImage or .deb
+    if (process.platform === 'win32' && info.url) {
+      this.saveEverything();
+      Updater.installWindows(info.url, pct => this.postUi({ type: 'updateProgress', pct }))
+        .then(() => setTimeout(() => { saveAll(); app.quit(); }, 300))
+        .catch(() => { this.postUi({ type: 'toast', text: "Couldn't download the update", icon: 'info' }); this.newTab(info.page); });
+      return;
+    }
+    // on macOS the new version is a .dmg, on Linux an AppImage or .deb: it downloads in Mica
     if (info.url) this.newTab(info.url); else shell.openExternal(info.page);
     this.pendingUpdate = null; this.sendState();
   }
 
   // ---------------- session ----------------
   saveSession() {
-    if (this.incognito) return;
+    if (this.incognito || this.guest || this.deleting) return;
     try {
-      require('./store').write('session.json', { tabs: this.tabs.map(t => ({ url: t.url, title: t.title, favicon: t.favicon })), active: this.active ? this.tabs.indexOf(this.active) : 0 });
+      this.store.write('session.json', { tabs: this.tabs.map(t => ({ url: t.url, title: t.title, favicon: t.favicon })), active: this.active ? this.tabs.indexOf(this.active) : 0 });
     } catch { }
   }
   restoreSession(activate) {
-    const s = require('./store').read('session.json', null);
+    const s = this.store.read('session.json', null);
     if (!s || !Array.isArray(s.tabs)) return;
     for (const d of s.tabs) {
       if (!d || !d.url) continue;
@@ -1311,21 +1417,75 @@ class MicaWindow {
     if (this.tabs.length && activate) this.activate(this.tabs[Math.max(0, Math.min(s.active | 0, this.tabs.length - 1))]);
   }
   saveEverything() {
-    if (this.incognito) { store.flush(); return; }
+    if (this.deleting) return;
+    if (this.incognito || this.guest) { this.store.flush(); return; }
     this.saveSession();
     if (!this.win.isDestroyed()) {
       const b = this.win.getNormalBounds();
-      store.settings.window = { x: b.x, y: b.y, w: b.width, h: b.height, max: this.win.isMaximized() };
-      store.mark('settings');
+      this.store.settings.window = { x: b.x, y: b.y, w: b.width, h: b.height, max: this.win.isMaximized() };
+      this.store.mark('settings');
     }
-    store.flush();
+    this.store.flush();
   }
   openFromOtherInstance(urls) {
     if (this.win.isMinimized()) this.win.restore();
     this.win.focus();
     if (!urls.length) { this.newTab('mica://newtab'); return; }
-    for (const u of urls) this.newTab(resolve(u) || 'mica://newtab');
+    for (const u of urls) this.newTab(this.resolve(u) || 'mica://newtab');
   }
+}
+
+// ---------------- the profile picker ("Who's using Mica?") ----------------
+// Its own small window, like Chrome's: shown at startup when "Show on startup" is on, and from
+// the profile menu's "Manage profiles". Picking a profile opens it and closes the picker.
+class PickerWindow {
+  constructor(startup, themeStore) {
+    this.picker = true;
+    this.profile = null;
+    this.store = themeStore;
+    this.startup = startup;
+    const opts = { width: 980, height: 700, minWidth: 560, minHeight: 480, show: false, title: 'Mica', backgroundColor: '#eceef3', icon: path.join(UI_DIR, 'img', 'mica-256.png'), autoHideMenuBar: true };
+    if (isMac) { opts.titleBarStyle = 'hiddenInset'; }
+    this.win = new BaseWindow(opts);
+    this.view = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, spellcheck: false } });
+    this.win.contentView.addChildView(this.view);
+    const fit = () => { const [w, h] = this.win.getContentSize(); this.view.setBounds({ x: 0, y: 0, width: w, height: h }); };
+    fit();
+    this.win.on('resize', fit);
+    this.view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    this.view.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('mica://profiles')) e.preventDefault(); });
+    this.view.webContents.loadURL('mica://profiles' + (startup ? '#startup' : ''));
+    this.view.webContents.once('did-finish-load', () => this.win.show());
+    setTimeout(() => { if (!this.win.isDestroyed()) this.win.show(); }, 1500);
+    this.win.on('closed', () => { const i = all.indexOf(this); if (i >= 0) all.splice(i, 1); if (picker === this) picker = null; try { this.view.webContents.close(); } catch { } });
+  }
+  owns(wc) { return this.view.webContents === wc; }
+  bootFor(wc, url) { return bootForPage(url, this); }
+  saveEverything() { }
+  focusWindow() { if (this.win.isMinimized()) this.win.restore(); this.win.show(); this.win.focus(); }
+  postUi() { }
+  post(msg) { try { this.view.webContents.send('mica-post', msg); } catch { } }
+  sendProfiles() { this.post(this.profileInfo()); }
+  onMessage(wc, m) {
+    const cmd = m.cmd || '';
+    const reply = msg => this.post(msg);
+    if (cmd === 'hello') { reply({ type: 'init', settings: this.store.settings, sys: sysObject(this), bookmarks: [], incognito: false }); return; }
+    if (cmd === 'close') { this.win.close(); return; }
+    if (!cmd.startsWith('profile')) return;
+    // opening a profile (or making one, or Guest) finishes the picker
+    const done = ['profileSwitch', 'profileGuest', 'profileAdd'].includes(cmd);
+    MicaWindow.prototype.profileCommand.call(this, cmd, m, reply).then(() => { if (done && !this.win.isDestroyed()) this.win.close(); });
+  }
+}
+PickerWindow.prototype.profileInfo = MicaWindow.prototype.profileInfo;
+
+let picker = null;
+async function openPicker(startup) {
+  if (picker && !picker.win.isDestroyed()) { picker.focusWindow(); return picker; }
+  const prof = await Profiles.get(Profiles.lastUsed());
+  picker = new PickerWindow(startup, prof.store);
+  all.push(picker);
+  return picker;
 }
 
 function cleanPath(p) { return String(p || '').split(' / ').map(s => s.trim()).filter(Boolean).join(' / '); }
@@ -1338,4 +1498,4 @@ function tidy(list) {
   return out;
 }
 
-module.exports = { init, open, last, saveAll, resolve, display, __owner: wc => (wc ? owner(wc) : null) || last() };
+module.exports = { init, open, openProfile, openPicker, last, saveAll, resolve, display, __owner: wc => { const w = (wc ? owner(wc) : null) || last(); return w && w.picker ? null : w; } };

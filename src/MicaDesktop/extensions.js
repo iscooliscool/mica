@@ -3,19 +3,17 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const { Dir, read, write } = require('./store');
+const { read, write, dirFor } = require('./store');
 
-const ExtDir = path.join(Dir, 'extensions');
+// Each profile has its own extensions: <profile folder>/extensions (+ index.json: folder -> { enabled, id })
 const IndexName = path.join('extensions', 'index.json');
-fs.mkdirSync(ExtDir, { recursive: true });
-
-// folder -> { enabled }
-function loadIndex() { const i = read(IndexName, {}); return i && typeof i === 'object' ? i : {}; }
-function saveIndex(i) { try { write(IndexName, i); } catch { } }
+function extDir(ses) { const d = path.join(dirFor(ses), 'extensions'); fs.mkdirSync(d, { recursive: true }); return d; }
+function loadIndex(ses) { const i = read(IndexName, {}, dirFor(ses)); return i && typeof i === 'object' ? i : {}; }
+function saveIndex(ses, i) { try { write(IndexName, i, dirFor(ses)); } catch { } }
 const api = ses => ses.extensions || ses;
 
 async function loadAll(ses) {
-  const idx = loadIndex();
+  const idx = loadIndex(ses);
   for (const folder of Object.keys(idx)) {
     if (idx[folder].enabled === false || !fs.existsSync(path.join(folder, 'manifest.json'))) continue;
     try { await api(ses).loadExtension(folder, { allowFileAccess: false }); } catch { }
@@ -27,13 +25,13 @@ async function installFolder(ses, folder, copy) {
   if (!manifest || !manifest.manifest_version) throw new Error('Not an extension');
   let target = folder;
   if (copy) {
-    target = path.join(ExtDir, (path.basename(path.dirname(folder)) || Date.now().toString()).replace(/[^\w.-]/g, '_'));
+    target = path.join(extDir(ses), (path.basename(path.dirname(folder)) || Date.now().toString()).replace(/[^\w.-]/g, '_'));
     fs.rmSync(target, { recursive: true, force: true });
     fs.cpSync(folder, target, { recursive: true });
   }
   fs.rmSync(path.join(target, '_metadata'), { recursive: true, force: true });
   const ext = await api(ses).loadExtension(target, { allowFileAccess: false });
-  const idx = loadIndex(); idx[target] = { enabled: true, id: ext.id }; saveIndex(idx);
+  const idx = loadIndex(ses); idx[target] = { enabled: true, id: ext.id }; saveIndex(ses, idx);
   return ext;
 }
 
@@ -45,7 +43,7 @@ async function installFromStore(ses, storeId, chromeVersion) {
   const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 Chrome/' + major + '.0.0.0' } });
   if (!res.ok) throw new Error("Couldn't download the extension");
   const zip = crxToZip(Buffer.from(await res.arrayBuffer()));
-  const target = path.join(ExtDir, storeId);
+  const target = path.join(extDir(ses), storeId);
   fs.rmSync(target, { recursive: true, force: true });
   unzip(zip, target);
   const ext = await installFolder(ses, target, false);
@@ -89,7 +87,7 @@ function unzip(buf, dest) {
 function folderOf(ext) { return ext.path; }
 
 async function list(ses) {
-  const idx = loadIndex();
+  const idx = loadIndex(ses);
   const loaded = api(ses).getAllExtensions();
   const out = [];
   const seen = new Set();
@@ -121,23 +119,23 @@ async function list(ses) {
 }
 
 async function setEnabled(ses, id, on) {
-  const idx = loadIndex();
+  const idx = loadIndex(ses);
   const folder = Object.keys(idx).find(f => idx[f].id === id);
   if (!folder) return;
   if (on) { const e = await api(ses).loadExtension(folder, { allowFileAccess: false }); idx[folder] = { enabled: true, id: e.id }; }
   else { try { api(ses).removeExtension(id); } catch { } idx[folder].enabled = false; }
-  saveIndex(idx);
+  saveIndex(ses, idx);
 }
 
 async function remove(ses, id) {
-  const idx = loadIndex();
+  const idx = loadIndex(ses);
   try { api(ses).removeExtension(id); } catch { }
   for (const folder of Object.keys(idx)) {
     if (idx[folder].id !== id) continue;
     delete idx[folder];
-    if (path.resolve(folder).startsWith(path.resolve(ExtDir))) fs.rmSync(folder, { recursive: true, force: true });
+    if (path.resolve(folder).startsWith(path.resolve(extDir(ses)))) fs.rmSync(folder, { recursive: true, force: true });
   }
-  saveIndex(idx);
+  saveIndex(ses, idx);
 }
 
 function pickIcon(icons) {
@@ -169,4 +167,4 @@ function localize(folder, m, s) {
   return s;
 }
 
-module.exports = { loadAll, installFolder, installFromStore, list, setEnabled, remove, ExtDir };
+module.exports = { loadAll, installFolder, installFromStore, list, setEnabled, remove };

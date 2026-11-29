@@ -1,5 +1,5 @@
 // Runs in every web page Mica opens (top frame). Talks to Mica through chrome.webview.
-//  - window.print() opens Mica's own print dialog instead of Edge's.
+//  - window.print() goes through Mica's print command.
 //  - Password manager: notices when you sign in (to offer saving) and when you click into a login field
 //    (Mica then shows your saved usernames in its own UI). Passwords are only put into the page after you
 //    pick one there — this script never asks Mica for a password itself.

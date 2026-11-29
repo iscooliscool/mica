@@ -1,6 +1,7 @@
-﻿# Builds Mica for macOS and Linux (src/MicaDesktop, Electron) and smoke-tests each build:
-# the packaged app is started, must load its own UI, and a screenshot is kept as an artifact.
-name: Mac + Linux builds
+﻿# Builds Mica for Windows, macOS and Linux (src/MicaDesktop, Chromium via Electron) and smoke-tests
+# each build: the packaged app is started, must load its own UI (with the profile button), and
+# screenshots are kept as an artifact.
+name: Builds
 
 on:
   workflow_dispatch:
@@ -16,6 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: windows-latest
+            target: win
           - os: macos-latest
             target: mac
           - os: ubuntu-24.04
@@ -40,7 +43,16 @@ jobs:
         # macOS runners sometimes keep the new disk image busy (Spotlight/XProtect): index off + retry
         run: |
           [ "${{ matrix.target }}" = mac ] && sudo mdutil -a -i off || true
-          for i in 1 2 3; do npx electron-builder --${{ matrix.target }} --publish never && exit 0; echo "retry $i"; sleep 10; done; exit 1
+          build() { for i in 1 2 3; do npx electron-builder "$@" --publish never && return 0; echo "retry $i"; sleep 10; done; return 1; }
+          if [ "${{ matrix.target }}" = win ]; then
+            build --win --x64 || exit 1
+            mv dist/win-unpacked "$RUNNER_TEMP/win-unpacked"
+            # the 32-bit installer, for very old PCs (and 32-bit Mica installs keep updating to it)
+            build --win --ia32 -c.nsis.artifactName='Mica-${version}-Setup-32bit.exe' || exit 1
+            rm -rf dist/win-ia32-unpacked; mv "$RUNNER_TEMP/win-unpacked" dist/win-unpacked
+          else
+            build --${{ matrix.target }} || exit 1
+          fi
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
@@ -54,24 +66,29 @@ jobs:
           set -x
           export MICA_DATA="$RUNNER_TEMP/micadata" MICA_DEVTOOLS_PORT=9333
           if [ "${{ matrix.target }}" = mac ]; then
-            APP=$(ls -d dist/mac-arm64/Mica.app/Contents/MacOS/Mica)
-            "$APP" > "$RUNNER_TEMP/mica.log" 2>&1 &
+            "dist/mac-arm64/Mica.app/Contents/MacOS/Mica" > "$RUNNER_TEMP/mica.log" 2>&1 &
+          elif [ "${{ matrix.target }}" = win ]; then
+            ./dist/win-unpacked/Mica.exe > "$RUNNER_TEMP/mica.log" 2>&1 &
           else
             chmod +x dist/*.AppImage
             xvfb-run -a -s "-screen 0 1400x900x24" dbus-launch $(ls dist/*.AppImage) --no-sandbox > "$RUNNER_TEMP/mica.log" 2>&1 &
           fi
           ok=
-          for i in $(seq 1 40); do
+          for i in $(seq 1 60); do
             sleep 1
             if curl -s http://127.0.0.1:9333/json/list | grep -q 'mica://ui/chrome.html'; then ok=1; break; fi
           done
           cat "$RUNNER_TEMP/mica.log" || true
           [ -n "$ok" ] || { echo "Mica's UI never loaded"; exit 1; }
-          sleep 4
+          sleep 5
           node ../../tools/cdp.mjs list
+          node ../../tools/cdp.mjs eval chrome.html "Tour.end(), 'tour closed'"
+          sleep 1
           node ../../tools/cdp.mjs shot chrome.html "$RUNNER_TEMP/ui.png"
           node ../../tools/cdp.mjs shot mica://newtab "$RUNNER_TEMP/newtab.png"
-          node ../../tools/cdp.mjs eval chrome.html "document.querySelector('#address') && document.querySelector('#htabs').children.length ? 'ui ok' : 'UI BROKEN'"
+          node ../../tools/cdp.mjs eval newtab "navigator.userAgent"
+          r=$(node ../../tools/cdp.mjs eval chrome.html "document.querySelector('#address') && document.querySelector('#htabs').children.length && document.querySelector('#btn-profile .pf-av') ? 'ui ok' : 'UI BROKEN'")
+          echo "$r"; [ "$r" = '"ui ok"' ]
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -83,6 +100,7 @@ jobs:
         with:
           name: mica-${{ matrix.target }}
           path: |
+            src/MicaDesktop/dist/*.exe
             src/MicaDesktop/dist/*.dmg
             src/MicaDesktop/dist/*.AppImage
             src/MicaDesktop/dist/*.deb
@@ -92,4 +110,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" $(ls dist/*.dmg dist/*.AppImage dist/*.deb 2>/dev/null) --clobber
+        run: gh release upload "$GITHUB_REF_NAME" $(ls dist/*.exe dist/*.dmg dist/*.AppImage dist/*.deb 2>/dev/null) --clobber

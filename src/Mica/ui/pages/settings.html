@@ -124,7 +124,7 @@ function render() {
   $('#content').innerHTML =
   // ---------------- appearance
   '<section id="appearance"><h2>Appearance</h2><p class="lead">Make Mica look exactly how you like.</p>' +
-  '<div class="card"><div class="row col" data-find="theme look style glass dark light retro windows midnight glow"><div class="t" style="margin-bottom:12px">Theme</div><div class="themes">' +
+  '<div class="card"><div class="row col" data-find="theme look style glass dark light retro daylight midnight glow"><div class="t" style="margin-bottom:12px">Theme</div><div class="themes">' +
   Object.keys(T).map(k => '<button class="tcard' + (s.theme === k ? ' on' : '') + '" data-theme="' + k + '"><div class="tprev" data-prev="' + k + '"><div class="art"></div><div class="bar"><span class="tt on"></span><span class="tt"></span></div><div class="om"></div><div class="pg"></div></div><div class="nm">' + T[k].name + '</div></button>').join('') +
   '<button class="tcard' + (s.theme === 'custom' ? ' on' : '') + '" data-theme="custom"><div class="tprev" data-prev="custom"><div class="art"></div><div class="bar"><span class="tt on"></span><span class="tt"></span></div><div class="om"></div><div class="pg"></div></div><div class="nm">Custom</div></button>' +
   '</div></div>' +
@@ -161,7 +161,7 @@ function render() {
 
   // ---------------- search
   '<section id="search"><h2>Search</h2><p class="lead">Used when you type something that isn\'t a web address.</p><div class="card">' +
-  row('Search engine', '', seg('search', s.search || 'google', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['bing', 'Bing'], ['brave', 'Brave']])) +
+  row('Search engine', '', seg('search', s.search || 'google', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['brave', 'Brave']])) +
   '</div></section>' +
 
   // ---------------- performance
@@ -196,14 +196,14 @@ function render() {
   // ---------------- import
   '<section id="import"><h2>Import &amp; default browser</h2><p class="lead">Bring your bookmarks, history and extensions over from your other browsers. Every profile is listed.</p><div class="card">' +
   (sources === null ? row('Looking for other browsers…', '', '')
-    : !sources.length ? row('No other browsers found', 'Chrome, Edge, Brave, Vivaldi and Opera are supported.', '')
+    : !sources.length ? row('No other browsers found', 'Chrome, Brave, Vivaldi, Opera and Chromium are supported.', '')
     : sources.map((x, i) => row(esc(x.browser) + (x.profile ? ' &middot; ' + esc(x.profile) : ''),
         '<span id="imp-st-' + i + '">' + (importing[x.id] || [x.bookmarks ? 'Bookmarks' : '', x.history ? 'History' : '', x.extensions ? x.extensions + ' extensions' : ''].filter(Boolean).join(' · ')) + '</span>' +
         '<div class="imp-kinds">' + (x.bookmarks ? '<label><input type="checkbox" data-k="bookmarks" data-i="' + i + '" checked>Bookmarks</label>' : '') +
         (x.history ? '<label><input type="checkbox" data-k="history" data-i="' + i + '" checked>History</label>' : '') +
         (x.extensions ? '<label><input type="checkbox" data-k="extensions" data-i="' + i + '" checked>Extensions</label>' : '') + '</div>',
         '<button class="btn sm primary" data-src="' + i + '">' + icon('import') + 'Import</button>')).join('')) +
-  row('Passwords and cookies', 'These can\'t be copied: Chrome and Edge lock them with Windows app-bound encryption so no other program can read them (it\'s what stops password-stealing malware). You\'ll just sign in to your sites once. Tip: Chrome can export passwords to a file from chrome://password-manager/settings.', '') +
+  row('Passwords and cookies', 'These can\'t be copied: other browsers lock them so no other program can read them (it\'s what stops password-stealing malware). You\'ll just sign in to your sites once. Tip: Chrome can export passwords to a file from chrome://password-manager/settings.', '') +
   row('Default browser', 'Make links from other apps open in Mica.', '<button class="btn sm" data-act="setDefault">Make default</button>') +
   '</div></section>' +
 

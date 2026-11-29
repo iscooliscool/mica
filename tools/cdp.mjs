@@ -12,7 +12,9 @@ if (cmd === 'list') {
   for (const t of targets) console.log(t.type.padEnd(8), t.url);
   process.exit(0);
 }
-const t = targets.find(x => x.type === 'page' && (x.id === part || x.url.includes(part)));
+// "chrome.html@2" = the second matching page
+const [want, nth] = String(part || '').split('@');
+const t = targets.filter(x => x.type === 'page' && (x.id === want || x.url.includes(want)))[(+nth || 1) - 1];
 if (!t) { console.error('no target matching', part); process.exit(2); }
 
 const ws = new WebSocket(t.webSocketDebuggerUrl);
