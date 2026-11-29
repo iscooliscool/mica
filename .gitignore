@@ -7,3 +7,4 @@ installer/redist/
 *.tmp
 HANDOFF.md
 node_modules/
+src/MicaSetup/
